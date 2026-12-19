@@ -4,6 +4,7 @@ from typing import Final
 
 from integration._support.client import Gateway, Scenario, eventually
 from integration._support.database import read_rows
+from integration._support.mcp import mcp_peer, register_mcp
 from integration._support.roles import Person, holder, person, unique
 
 UNREACHABLE: Final = "https://mcp.example.invalid/mcp"
@@ -55,6 +56,20 @@ def test_a_viewer_sees_every_server_and_no_stored_secret(scenario: Scenario) -> 
         {"x-team": "[hidden]"},
         False,
     )
+
+
+def test_opening_a_server_through_a_role_sends_nothing_upstream(scenario: Scenario) -> None:
+    with mcp_peer() as peer:
+        server_id: Final = register_mcp(scenario, peer, unique("srv"))
+        viewer: Final = person(scenario, "mcp-viewer")
+        peer.drain()
+        opened: Final = scenario.gateway.request("GET", f"/v1/mcp/server/{server_id}", key=viewer.key)
+        assert (opened.status_code, opened.json()["server_id"]) == (200, server_id), opened.text
+        assert peer.drain() == ()
+
+        tools: Final = scenario.gateway.request("GET", f"/v1/mcp/server/{server_id}/tools", key=viewer.key)
+        assert tools.status_code == 200, tools.text
+        assert {"add", "multiply"} <= {tool["name"] for tool in tools.json()["tools"]}, tools.text
 
 
 def test_an_auditor_finds_who_changed_a_server_and_no_other_tables(scenario: Scenario) -> None:
