@@ -10,7 +10,7 @@ from litellm.proxy.management.roles.permissions import (
     permissions_opening,
 )
 
-INSPECTOR: Final = {"mcp.server.read", "mcp.server.config.read", "mcp.server.health.run"}
+INSPECTOR: Final = {"mcp.server.read", "mcp.server.config.read", "mcp.toolset.read", "mcp.server.health.run"}
 ROLES: Final = {
     "mcp-viewer": {"mcp.server.read"},
     "mcp-operator": {*INSPECTOR, "mcp.server.limits.update"},
@@ -22,6 +22,7 @@ ROLES: Final = {
         "mcp.server.connection.update",
         "mcp.server.create",
         "mcp.server.delete",
+        "mcp.toolset.write",
         "mcp.logs.read",
         "mcp.audit.read",
     },
@@ -40,6 +41,11 @@ OPENED: Final = {
     "POST /mcp-rest/test/connection": TEST,
     "POST /mcp-rest/test/tools/list": TEST,
     "DELETE /v1/mcp/server/{server_id}": {"mcp.server.delete"},
+    "GET /v1/mcp/toolset": {"mcp.toolset.read"},
+    "GET /v1/mcp/toolset/{toolset_id}": {"mcp.toolset.read"},
+    "POST /v1/mcp/toolset": {"mcp.toolset.write"},
+    "PUT /v1/mcp/toolset": {"mcp.toolset.write"},
+    "DELETE /v1/mcp/toolset/{toolset_id}": {"mcp.toolset.write"},
     "GET /v1/mcp/logs": {"mcp.logs.read"},
     "GET /audit": {"mcp.audit.read"},
     "GET /audit/{id}": {"mcp.audit.read"},
@@ -59,6 +65,7 @@ def test_permissions_that_can_reach_beyond_their_name_are_marked_trusted() -> No
     assert {permission.value for permission, info in PERMISSIONS.items() if info.trusted} == {
         "mcp.server.connection.update",
         "mcp.server.create",
+        "mcp.toolset.write",
     }
 
 
