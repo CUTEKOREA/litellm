@@ -115,3 +115,16 @@ def server_for_role(server: LiteLLM_MCPServerTable, held: frozenset[Permission])
             "mcp_info": info,
         }
     )
+
+
+def _widest(today: object, role: object) -> object:
+    return role if today in (None, "", [], {}) else today
+
+
+def union_of_views(today: LiteLLM_MCPServerTable, role: LiteLLM_MCPServerTable) -> LiteLLM_MCPServerTable:
+    """Field by field, today's view wins wherever it shows something. A role never takes anything away."""
+    return today.model_copy(
+        update={
+            name: _widest(getattr(today, name), getattr(role, name)) for name in LiteLLM_MCPServerTable.model_fields
+        }
+    )

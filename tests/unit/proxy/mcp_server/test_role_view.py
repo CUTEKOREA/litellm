@@ -15,6 +15,7 @@ from litellm.proxy.mcp_server.role_view import (
     REWRITTEN,
     host_only,
     server_for_role,
+    union_of_views,
 )
 
 READ: Final = frozenset({Permission.MCP_SERVER_READ})
@@ -67,6 +68,14 @@ def test_the_config_view_shows_hosts_and_names() -> None:
     for view in (plain, config):
         assert (view.description, view.rpm, view.mcp_info) == ("searches things", 60, {"description": "d"})
         assert not (view.credentials or view.env or view.args or view.command)
+
+
+def test_a_role_fills_what_today_hides_and_replaces_nothing_it_shows() -> None:
+    today: Final = LiteLLM_MCPServerTable(server_id="server", transport="http", url="https://mcp.example.com/mcp")
+    both: Final = union_of_views(today, server_for_role(_server(), READ_CONFIG))
+    assert (both.url, both.description, both.rpm) == ("https://mcp.example.com/mcp", "searches things", 60)
+    blank: Final = today.model_copy(update={"description": ""})
+    assert union_of_views(blank, server_for_role(_server(), READ)).description == "searches things"
 
 
 @pytest.mark.parametrize(
