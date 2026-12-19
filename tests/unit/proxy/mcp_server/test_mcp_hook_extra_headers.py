@@ -13,7 +13,8 @@ Validates that:
 """
 
 import asyncio
-from typing import Any, Dict, Optional
+from datetime import datetime, timezone
+from typing import Any, Dict, Final, Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -1492,3 +1493,57 @@ class TestPreCallToolCheckExposesClientHeaders:
                     )
 
         assert captured["headers"] == {"x-nuid": "nuid-1"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "settings, sent, shared",
+    [
+        ({}, {}, True),
+        ({"static_headers": {"X-Team": "finance"}}, {}, True),
+        ({}, {"mcp_auth_header": "Bearer theirs"}, False),
+        ({}, {"mcp_server_auth_headers": {"srv": {"Authorization": "Bearer theirs"}}}, False),
+        ({}, {"hook_extra_headers": {"Authorization": "Bearer signed for them"}}, False),
+        ({"extra_headers": ["X-Token"]}, {"raw_headers": {"x-token": "theirs"}}, False),
+        ({"transport": "stdio", "command": "npx", "env": {"TOKEN": "stored"}}, {}, True),
+        (
+            {"transport": "stdio", "command": "npx", "env": {"TOKEN": "${X-Token}"}},
+            {"raw_headers": {"x-token": "theirs"}},
+            False,
+        ),
+    ],
+)
+async def test_the_log_says_whether_the_server_was_sent_anything_of_the_callers(
+    settings: dict[str, Any], sent: dict[str, Any], shared: bool
+) -> None:
+    saved: Final = datetime(2026, 3, 1, tzinfo=timezone.utc)
+    manager: Final = MCPServerManager()
+    server: Final = MCPServer(
+        **{
+            "server_id": "srv",
+            "name": "srv",
+            "alias": "srv",
+            "url": "https://example.com",
+            "transport": "http",
+            "updated_at": saved,
+            **settings,
+        }
+    )
+    logging_obj: Final = MagicMock(model_call_details={"mcp_tool_call_metadata": {"name": "tool"}})
+    version: Final = saved.isoformat() if shared else None
+    nothing: Final = {"mcp_auth_header": None, "mcp_server_auth_headers": None, "raw_headers": None}
+    with patch.object(manager, "create_mcp_client", side_effect=ConnectionError), pytest.raises(ConnectionError):
+        await manager._call_regular_mcp_tool(
+            mcp_server=server,
+            original_tool_name="tool",
+            arguments={},
+            tasks=[],
+            oauth2_headers=None,
+            proxy_logging_obj=None,
+            litellm_logging_obj=logging_obj,
+            **{**nothing, **sent},
+        )
+    assert logging_obj.model_call_details["mcp_tool_call_metadata"] == {
+        "name": "tool",
+        "mcp_shared_credential_version": version,
+    }
