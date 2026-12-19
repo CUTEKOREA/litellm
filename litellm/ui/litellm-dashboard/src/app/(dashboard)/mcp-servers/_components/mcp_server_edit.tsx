@@ -56,7 +56,8 @@ import { validateMCPServerUrl, validateMCPServerName, normalizeToolOverrideMap }
 import { AUTH_TYPES_REQUIRING_AUTH_VALUE } from "./createServerPayload";
 import { EditServerFormValues, buildEditServerPayload, editPayloadErrorMessage } from "./editServerPayload";
 import { changesToSend } from "./editServerChanges";
-import { EVERY_GROUP, type EditGroup } from "./mcpAccess";
+import { EditableGroupsProvider, LockableSection } from "./LockableSection";
+import { EVERY_GROUP, canChooseAuthType, type EditGroup } from "./mcpAccess";
 import { DUPLICATE_IDENTIFIER_MESSAGE_KEY, findDuplicateMcpServer, mcpSubmitErrorReason } from "./duplicateServerCheck";
 import { toast } from "@/lib/toast";
 import { captureProxySession } from "@/lib/http/controlPlaneProxy";
@@ -883,7 +884,9 @@ const ServerEditForm: React.FC<MCPServerEditProps> = ({
                     />
                   )}
                 </MountedFormField>
-                <MCPLogoSelector value={logoUrl} onChange={setLogoUrl} onPendingChange={setLogoPending} />
+                <LockableSection group="metadata">
+                  <MCPLogoSelector value={logoUrl} onChange={setLogoUrl} onPendingChange={setLogoPending} />
+                </LockableSection>
                 <MountedFormField
                   label={t("mcpServers.serverEdit.fields.transport")}
                   name="transport"
@@ -1016,7 +1019,11 @@ const ServerEditForm: React.FC<MCPServerEditProps> = ({
                           </SelectTrigger>
                           <SelectContent>
                             {authTypeItems.map((item) => (
-                              <SelectItem key={item.value} value={item.value}>
+                              <SelectItem
+                                key={item.value}
+                                value={item.value}
+                                disabled={!canChooseAuthType(item.value, editable)}
+                              >
                                 {item.label}
                               </SelectItem>
                             ))}
@@ -1025,20 +1032,22 @@ const ServerEditForm: React.FC<MCPServerEditProps> = ({
                       )}
                     </MountedFormField>
                     <TruePassthroughWarning authType={authType} />
-                    <PassthroughAuthorizeSection
-                      authType={authType}
-                      oauthFlow={{
-                        startOAuthFlow,
-                        status: oauthStatus,
-                        error: oauthError,
-                        tokenResponse: oauthTokenResponse,
-                      }}
-                      isEditing
-                      savedAuthType={mcpServer.auth_type}
-                      removeStoredApp={removeStoredApp}
-                      onRemoveStoredAppChange={setRemoveStoredApp}
-                      appMayNotMatchUpstream={appMayNotMatchUpstream}
-                    />
+                    <LockableSection group="connection">
+                      <PassthroughAuthorizeSection
+                        authType={authType}
+                        oauthFlow={{
+                          startOAuthFlow,
+                          status: oauthStatus,
+                          error: oauthError,
+                          tokenResponse: oauthTokenResponse,
+                        }}
+                        isEditing
+                        savedAuthType={mcpServer.auth_type}
+                        removeStoredApp={removeStoredApp}
+                        onRemoveStoredAppChange={setRemoveStoredApp}
+                        appMayNotMatchUpstream={appMayNotMatchUpstream}
+                      />
+                    </LockableSection>
                   </>
                 )}
 
@@ -1134,16 +1143,18 @@ const ServerEditForm: React.FC<MCPServerEditProps> = ({
                         <AlertDescription>{t("mcpServers.serverEdit.missingOAuthFlow.description")}</AlertDescription>
                       </Alert>
                     )}
-                    <OAuthFormFields
-                      isM2M={isM2MFlow}
-                      isEditing
-                      oauthFlow={{
-                        startOAuthFlow,
-                        status: oauthStatus,
-                        error: oauthError,
-                        tokenResponse: oauthTokenResponse,
-                      }}
-                    />
+                    <LockableSection group="connection">
+                      <OAuthFormFields
+                        isM2M={isM2MFlow}
+                        isEditing
+                        oauthFlow={{
+                          startOAuthFlow,
+                          status: oauthStatus,
+                          error: oauthError,
+                          tokenResponse: oauthTokenResponse,
+                        }}
+                      />
+                    </LockableSection>
                   </>
                 )}
 
@@ -1302,7 +1313,9 @@ const ServerEditForm: React.FC<MCPServerEditProps> = ({
 
                 {/* Environment Variables Section */}
                 <div className="mt-6">
-                  <EnvVarsSection />
+                  <LockableSection group="connection">
+                    <EnvVarsSection />
+                  </LockableSection>
                 </div>
 
                 {/* Permission Management / Access Control Section */}
@@ -1385,7 +1398,9 @@ const ServerEditForm: React.FC<MCPServerEditProps> = ({
 };
 
 const MCPServerEdit: React.FC<MCPServerEditProps> = (props) => (
-  <ServerEditForm key={props.mcpServer.server_id} {...props} />
+  <EditableGroupsProvider value={props.editable ?? EVERY_GROUP}>
+    <ServerEditForm key={props.mcpServer.server_id} {...props} />
+  </EditableGroupsProvider>
 );
 
 export default MCPServerEdit;
