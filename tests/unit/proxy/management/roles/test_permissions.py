@@ -1,14 +1,23 @@
 from typing import Final
 
+import pytest
+
 from litellm.proxy.management.roles.permissions import (
     BUILT_IN_ROLES,
     PERMISSIONS,
     Permission,
     known_permissions,
+    permissions_opening,
 )
 
+INSPECTOR: Final = {"mcp.server.read", "mcp.server.config.read"}
 ROLES: Final = {
     "mcp-viewer": {"mcp.server.read"},
+    "mcp-auditor": {*INSPECTOR, "mcp.audit.read"},
+}
+OPENED: Final = {
+    "GET /audit": {"mcp.audit.read"},
+    "GET /audit/{id}": {"mcp.audit.read"},
 }
 
 
@@ -19,6 +28,28 @@ def test_built_in_roles_hold_exactly_what_they_advertise() -> None:
 def test_every_permission_is_described() -> None:
     assert PERMISSIONS.keys() == set(Permission)
     assert all(info.description for info in PERMISSIONS.values())
+
+
+def _mounted() -> set[str]:
+    from litellm.proxy.proxy_server import app
+
+    return {
+        f"{method} {path}"
+        for path, operations in app.openapi()["paths"].items()
+        for method in map(str.upper, operations)
+    } | {f"{method} {route.path}" for route in app.routes for method in getattr(route, "methods", None) or ()}
+
+
+def test_each_route_opens_to_exactly_these_permissions_and_no_other_route_opens() -> None:
+    mounted: Final = _mounted()
+    assert OPENED.keys() <= mounted
+    opened: Final = {route: permissions_opening(*route.split(" ", 1)) for route in mounted}
+    assert {route: {each.value for each in held} for route, held in opened.items() if held} == OPENED
+
+
+@pytest.mark.parametrize("method, template", [("GET", None), ("GET", ""), ("DELETE", "/v1/mcp/server")])
+def test_a_route_nobody_listed_opens_to_no_role(method: str, template: str | None) -> None:
+    assert permissions_opening(method, template) == frozenset()
 
 
 def test_a_name_from_another_version_grants_nothing_beside_one_this_version_knows() -> None:
