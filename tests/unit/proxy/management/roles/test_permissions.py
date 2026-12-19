@@ -55,6 +55,11 @@ OPENED: Final = {
     "GET /v1/mcp/logs": {"mcp.logs.read"},
     "GET /audit": {"mcp.audit.read"},
     "GET /audit/{id}": {"mcp.audit.read"},
+    "GET /guardrails/{guardrail_id}": {"guardrail.read"},
+    "GET /guardrails/{guardrail_id}/info": {"guardrail.read"},
+    "POST /guardrails/test_custom_code": {"guardrail.test"},
+    "POST /guardrails/apply_guardrail": {"guardrail.test"},
+    "POST /apply_guardrail": {"guardrail.test"},
 }
 
 
@@ -72,6 +77,7 @@ def test_permissions_that_can_reach_beyond_their_name_are_marked_trusted() -> No
         "mcp.server.connection.update",
         "mcp.server.create",
         "mcp.toolset.write",
+        "guardrail.test",
     }
 
 
