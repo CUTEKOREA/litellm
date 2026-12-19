@@ -20,6 +20,7 @@ ROLES: Final = {
         "mcp.server.limits.update",
         "mcp.server.metadata.update",
         "mcp.server.connection.update",
+        "mcp.server.create",
         "mcp.logs.read",
         "mcp.audit.read",
     },
@@ -31,6 +32,7 @@ OPENED: Final = {
     "GET /v1/mcp/server/{server_id}/tools": {"mcp.server.read"},
     "GET /v1/mcp/server/health": {"mcp.server.health.run"},
     "PUT /v1/mcp/server": EDIT,
+    "POST /v1/mcp/server": {"mcp.server.create"},
     "GET /v1/mcp/logs": {"mcp.logs.read"},
     "GET /audit": {"mcp.audit.read"},
     "GET /audit/{id}": {"mcp.audit.read"},
@@ -49,6 +51,7 @@ def test_every_permission_is_described() -> None:
 def test_permissions_that_can_reach_beyond_their_name_are_marked_trusted() -> None:
     assert {permission.value for permission, info in PERMISSIONS.items() if info.trusted} == {
         "mcp.server.connection.update",
+        "mcp.server.create",
     }
 
 
