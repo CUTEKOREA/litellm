@@ -418,6 +418,7 @@ describe("the issuer on an oauth2 server", () => {
   it.each([
     [{ issuer: "https://other.example.com" }, "https://other.example.com"],
     [{ issuer: "" }, ""],
+    [{ credentials: { client_id: "app" } }, saved.issuer],
   ])("is sent with the edit %j", (edited, issuer) => {
     expect(sentIssuer(edited)).toBe(issuer);
   });

@@ -368,8 +368,11 @@ export const buildEditServerPayload = (values: EditServerFormValues, ui: EditSer
   const credentialsEntry = resolveCredentialsEntry(credentialsEntryInput);
 
   // The server list also returns an issuer the gateway discovered, and sending that back saves it as the admin's own.
+  // A client ID is saved with its issuer, since the gateway drops a client without one when the URL changes.
   const keepsIssuer =
-    Boolean(mcpServer.issuer) && (["issuer", "auth_type"] as const).every((key) => restValues[key] === mcpServer[key]);
+    Boolean(mcpServer.issuer) &&
+    !credentialsEntry.credentials?.client_id &&
+    (["issuer", "auth_type"] as const).every((key) => restValues[key] === mcpServer[key]);
 
   const payload: EditServerPayload = {
     ...restValues,
