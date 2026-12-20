@@ -330,6 +330,25 @@ describe("MCPDiscovery", () => {
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     });
 
+    it.each([
+      ["starts over with admins only", [], "Admins only"],
+      ["keeps the access for the retry", [{ name: "notion", error: "refused" }], "Everyone"],
+    ])("after an add that outlives the catalog, %s", async (_case, errors, expected) => {
+      let answer = (_: MCPConnectorImportResponse) => {};
+      vi.mocked(installMCPServers).mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const { rerender } = render(<MCPDiscovery {...defaultProps} />);
+      await tick("Notion", "Sentry");
+      await userEvent.click(screen.getByRole("radio", { name: "Everyone" }));
+      await userEvent.click(screen.getByRole("button", { name: "Add 2 servers" }));
+      rerender(<MCPDiscovery {...defaultProps} isVisible={false} />);
+      answer({ imported: [], skipped: [{ name: "sentry", reason: "already added" }], errors });
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+      rerender(<MCPDiscovery {...defaultProps} />);
+      await tick("Linear");
+      expect(screen.getByRole("radio", { name: expected })).toBeChecked();
+    });
+
     it("keeps the selection when the request fails", async () => {
       vi.mocked(installMCPServers).mockRejectedValue(new Error("offline"));
       render(<MCPDiscovery {...defaultProps} />);

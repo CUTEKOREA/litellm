@@ -9,7 +9,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { toast } from "@/lib/toast";
 import { ImportResult } from "../ImportMCPServers/ImportResult";
 import type { MCPConnectorImportResponse } from "../ImportMCPServers/mapper";
-import { type CatalogAccess, type CatalogGrant, catalogInstallRequest, toggled } from "./request";
+import { ADMINS_ONLY, type CatalogAccess, type CatalogGrant, catalogInstallRequest, toggled } from "./request";
 
 interface CatalogInstallBarProps {
   accessToken: string;
@@ -67,6 +67,7 @@ export const CatalogInstallBar: React.FC<CatalogInstallBarProps> = ({
       setResult(response);
       const settled = [...response.imported, ...response.skipped].map((entry) => entry.name);
       onSelectedChange((current) => toggled(current, settled, false));
+      if (response.errors.length === 0) onGrantChange(ADMINS_ONLY);
     } catch {
       setRequestFailed(true);
       onInstalled();
