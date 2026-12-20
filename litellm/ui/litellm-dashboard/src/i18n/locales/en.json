@@ -15573,7 +15573,7 @@
       "saved": "The {{vendor}} servers now have a client ID",
       "saveFailed": "Not saved for: {{servers}}. Save again to retry.",
       "github": {
-        "description": "Create a GitHub App from here. Enter the organization that owns your repositories, since an app made without one works only on your personal account. GitHub asks you to confirm, then brings you back with the client ID filled in.",
+        "description": "Create a GitHub App from here. Enter the organization that owns your repositories. Only its members can sign in, and without an organization only you can. The app can read and write code, issues, and pull requests. Add other permissions in its settings on GitHub. GitHub asks you to confirm, then brings you back with the client ID filled in.",
         "organization": "Organization (optional)",
         "create": "Create GitHub App",
         "stateMismatch": "This GitHub App was not started from this tab. Create it again from Add client ID.",

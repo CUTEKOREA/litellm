@@ -14,7 +14,7 @@ interface GitHubAppReturn {
   forgetApp: () => void;
 }
 
-/** GitHub hands the secret over once, so the app stays in memory when the admin visits another page before saving. */
+/** GitHub hands the secret over once, so an unsaved app and its leave warning outlive a visit to another page. */
 export const useGitHubAppReturn = (): GitHubAppReturn => {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -34,6 +34,10 @@ export const useGitHubAppReturn = (): GitHubAppReturn => {
       toast.error(t("mcpServers.vendorClient.github.stateMismatch"));
       return;
     }
+    window.addEventListener("beforeunload", (event) => {
+      const app = queryClient.getQueryState(RETURNED_APP);
+      if (app?.data || app?.fetchStatus === "fetching") event.preventDefault();
+    });
     const receiveOnce = {
       queryKey: RETURNED_APP,
       queryFn: () => exchangeGitHubCode(code),

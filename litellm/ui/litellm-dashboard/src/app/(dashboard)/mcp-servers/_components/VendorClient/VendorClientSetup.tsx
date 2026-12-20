@@ -4,7 +4,6 @@ import type { CreatedGitHubApp } from "./github";
 import { GitHubInstallDialog } from "./GitHubInstallDialog";
 import { serversMissingClient } from "./saveVendorClient";
 import { useGitHubAppReturn } from "./useGitHubAppReturn";
-import { useLeaveWarning } from "./useLeaveWarning";
 import { VendorClientDialog } from "./VendorClientDialog";
 
 interface VendorClientSetupProps {
@@ -25,7 +24,6 @@ export const VendorClientSetup: React.FC<VendorClientSetupProps> = ({
   const [isReturnClosed, setIsReturnClosed] = React.useState(false);
   const [savedApp, setSavedApp] = React.useState<CreatedGitHubApp | null>(null);
   const { returnedApp, isReturning, forgetApp } = useGitHubAppReturn();
-  useLeaveWarning(returnedApp !== null || isReturning);
   if (savedApp) {
     return (
       <GitHubInstallDialog

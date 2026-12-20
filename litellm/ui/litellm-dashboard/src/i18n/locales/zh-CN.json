@@ -15267,7 +15267,7 @@
       "saved": "{{vendor}} 服务器现已有客户端 ID",
       "saveFailed": "以下服务器未保存：{{servers}}。再次保存即可重试。",
       "github": {
-        "description": "从这里创建 GitHub App。请输入拥有仓库的组织，未填写组织时创建的应用只能用于您的个人账户。GitHub 会请您确认，然后带着填好的客户端 ID 返回。",
+        "description": "从这里创建 GitHub App。请输入拥有仓库的组织。只有该组织的成员可以登录，未填写组织时只有您自己可以登录。该应用可以读写代码、议题和拉取请求，其他权限请在 GitHub 上该应用的设置中添加。GitHub 会请您确认，然后带着填好的客户端 ID 返回。",
         "organization": "组织（可选）",
         "create": "创建 GitHub App",
         "stateMismatch": "此 GitHub App 不是从当前标签页发起的。请从“添加客户端 ID”重新创建。",

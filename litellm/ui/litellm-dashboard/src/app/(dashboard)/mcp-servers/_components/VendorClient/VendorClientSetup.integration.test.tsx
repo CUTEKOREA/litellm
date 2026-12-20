@@ -36,11 +36,14 @@ const servers = [
   server("notion", { needs_oauth_client: null }),
 ];
 
+let queryClient: QueryClient;
+const leavePage = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+
 const renderSetup = (vendor: string | null, searchParams = "", listed = servers) => {
   const onSaved = vi.fn().mockResolvedValue(undefined);
   const onClose = vi.fn();
   const onUrlUpdate = vi.fn();
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const page = (isOpen: boolean) => (
     <NuqsTestingAdapter
       searchParams={searchParams}
@@ -101,7 +104,10 @@ describe("VendorClientSetup", () => {
       oauth_callback_url: "https://gateway.example.com/callback",
     });
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    queryClient.clear();
+  });
 
   it("saves one client on every server of the vendor and leaves the others alone", async () => {
     const { onSaved, onClose } = renderSetup("google");
@@ -207,7 +213,6 @@ describe("VendorClientSetup", () => {
     await waitFor(() => expect(onUrlUpdate.mock.lastCall?.[0].queryString).toBe("?tab=servers"));
     const stored = Object.keys(window.sessionStorage).map((key) => getSecureItem(key));
     expect(stored.join()).not.toContain("SECRET");
-    const leavePage = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
     expect(leavePage()).toBe(false);
 
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -257,7 +262,10 @@ describe("VendorClientSetup", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
     visitAnotherPage();
     const reply = { client_id: "Iv1.abc", client_secret: "<SECRET>", html_url: "https://github.com/apps/x" };
+    expect(leavePage()).toBe(false);
     answer(new Response(JSON.stringify(reply), { status: 201 }));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(leavePage()).toBe(false);
 
     comeBack();
     expect(await screen.findByLabelText("Client ID")).toHaveValue("Iv1.abc");
@@ -265,6 +273,7 @@ describe("VendorClientSetup", () => {
     expect(await screen.findByRole("link", { name: "Install on GitHub" })).toBeInTheDocument();
 
     visitAnotherPage();
+    expect(leavePage()).toBe(true);
     comeBack();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledOnce();
@@ -280,7 +289,7 @@ describe("VendorClientSetup", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+    expect(leavePage()).toBe(true);
   });
 
   it("keeps the new GitHub App when another vendor's finished dialog is closed", async () => {
@@ -296,7 +305,7 @@ describe("VendorClientSetup", () => {
     visitAnotherPage();
     comeBack();
     await screen.findByRole("dialog");
-    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+    expect(leavePage()).toBe(false);
   });
 
   it("warns before the page is left while GitHub has not answered", async () => {
@@ -305,7 +314,7 @@ describe("VendorClientSetup", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderSetup(null, "?code=once&state=mine");
     await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
-    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+    expect(leavePage()).toBe(false);
   });
 
   it("cannot save another client until GitHub has answered, then can when GitHub refuses", async () => {
@@ -383,6 +392,14 @@ describe("VendorClientSetup", () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("stops warning before the page is left once GitHub has refused the code", async () => {
+    setSecureItem("litellm-github-app-state", "mine");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 404 })));
+    renderSetup(null, "?code=once&state=mine");
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(leavePage()).toBe(true);
   });
 
   it("saves nothing when GitHub refuses the code", async () => {
