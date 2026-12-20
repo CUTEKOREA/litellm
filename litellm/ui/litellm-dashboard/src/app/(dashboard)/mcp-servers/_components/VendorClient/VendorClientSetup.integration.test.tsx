@@ -283,6 +283,22 @@ describe("VendorClientSetup", () => {
     expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
   });
 
+  it("keeps the new GitHub App when another vendor's finished dialog is closed", async () => {
+    setSecureItem("litellm-github-app-state", "mine");
+    const reply = { client_id: "Iv1.abc", client_secret: "<SECRET>", html_url: "https://github.com/apps/x" };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(reply), { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { onClose, visitAnotherPage, comeBack } = renderSetup("slack", "?code=once&state=mine");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(onClose).toHaveBeenCalledOnce();
+
+    visitAnotherPage();
+    comeBack();
+    await screen.findByRole("dialog");
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+  });
+
   it("warns before the page is left while GitHub has not answered", async () => {
     setSecureItem("litellm-github-app-state", "mine");
     const fetchMock = vi.fn(() => new Promise<Response>(() => {}));

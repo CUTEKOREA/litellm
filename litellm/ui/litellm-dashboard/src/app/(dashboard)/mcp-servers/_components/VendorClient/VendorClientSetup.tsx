@@ -48,7 +48,7 @@ export const VendorClientSetup: React.FC<VendorClientSetupProps> = ({
   };
   const handleClose = () => {
     if (createdApp) setIsReturnClosed(true);
-    if (missing.length === 0) forgetApp();
+    if (createdApp && missing.length === 0) forgetApp();
     onClose();
   };
   return (
