@@ -15558,6 +15558,7 @@
     "vendorClient": {
       "title": "Add a client ID for {{vendor}}",
       "appliesTo": "Used by: {{servers}}",
+      "nothingMissing": "No {{vendor}} server is missing a client ID any more. To use this one instead, copy it into the server's settings.",
       "callbackUrl": "Callback URL",
       "copyCallback": "Copy callback URL",
       "setupGuide": "Open the setup guide",
@@ -15569,7 +15570,7 @@
       "cancel": "Cancel",
       "save": "Save",
       "saving": "Saving...",
-      "saved": "{{vendor}} client ID saved",
+      "saved": "The {{vendor}} servers now have a client ID",
       "saveFailed": "Not saved for: {{servers}}. Save again to retry.",
       "github": {
         "description": "Create a GitHub App from here. Enter the organization that owns your repositories, since an app made without one works only on your personal account. GitHub asks you to confirm, then brings you back with the client ID filled in.",

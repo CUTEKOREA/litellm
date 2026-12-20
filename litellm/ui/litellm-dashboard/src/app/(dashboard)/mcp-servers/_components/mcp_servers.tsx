@@ -498,11 +498,11 @@ const MCPServers: React.FC<MCPServerProps> = ({ accessToken, userRole, userID, i
   const canAddVendorClient = canEditVendorClients({ isAdmin, isViewOnly, isControlPlane: controlPlane !== null });
 
   const renderVendorClientSetup = () => {
-    if (!canAddVendorClient) return null;
+    if (!canAddVendorClient || !mcpServers) return null;
     return (
       <VendorClientSetup
         accessToken={accessToken}
-        servers={mcpServers ?? []}
+        servers={mcpServers}
         vendor={clientVendor}
         onSaved={refetch}
         onClose={() => setClientVendor(null)}

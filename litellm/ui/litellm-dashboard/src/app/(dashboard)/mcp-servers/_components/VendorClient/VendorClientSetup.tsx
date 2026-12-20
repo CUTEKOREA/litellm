@@ -25,7 +25,7 @@ export const VendorClientSetup: React.FC<VendorClientSetupProps> = ({
   const [isReturnClosed, setIsReturnClosed] = React.useState(false);
   const [savedApp, setSavedApp] = React.useState<CreatedGitHubApp | null>(null);
   const { returnedApp, isReturning, forgetApp } = useGitHubAppReturn();
-  useLeaveWarning(returnedApp !== null);
+  useLeaveWarning(returnedApp !== null || isReturning);
   if (savedApp) {
     return (
       <GitHubInstallDialog
@@ -40,25 +40,28 @@ export const VendorClientSetup: React.FC<VendorClientSetupProps> = ({
   const openVendor = vendor ?? (returnedApp && !isReturnClosed ? "github" : null);
   if (!openVendor) return null;
   const createdApp = openVendor === "github" ? returnedApp : null;
+  const missing = serversMissingClient(servers, openVendor);
   const handleFinished = (clientId: string) => {
     if (createdApp) forgetApp();
     if (createdApp?.client_id === clientId) setSavedApp(createdApp);
     else onClose();
+  };
+  const handleClose = () => {
+    if (createdApp) setIsReturnClosed(true);
+    if (missing.length === 0) forgetApp();
+    onClose();
   };
   return (
     <VendorClientDialog
       key={`${openVendor} ${createdApp?.client_id ?? ""}`}
       accessToken={accessToken}
       vendor={openVendor}
-      servers={serversMissingClient(servers, openVendor)}
+      servers={missing}
       createdApp={createdApp}
       isAwaitingApp={openVendor === "github" && isReturning}
       onSaved={onSaved}
       onFinished={handleFinished}
-      onClose={() => {
-        if (createdApp) setIsReturnClosed(true);
-        onClose();
-      }}
+      onClose={handleClose}
     />
   );
 };

@@ -36,7 +36,7 @@ const servers = [
   server("notion", { needs_oauth_client: null }),
 ];
 
-const renderSetup = (vendor: string | null, searchParams = "") => {
+const renderSetup = (vendor: string | null, searchParams = "", listed = servers) => {
   const onSaved = vi.fn().mockResolvedValue(undefined);
   const onClose = vi.fn();
   const onUrlUpdate = vi.fn();
@@ -50,7 +50,7 @@ const renderSetup = (vendor: string | null, searchParams = "") => {
     >
       <QueryClientProvider client={queryClient}>
         {isOpen && (
-          <VendorClientSetup accessToken="tok" servers={servers} vendor={vendor} onSaved={onSaved} onClose={onClose} />
+          <VendorClientSetup accessToken="tok" servers={listed} vendor={vendor} onSaved={onSaved} onClose={onClose} />
         )}
       </QueryClientProvider>
     </NuqsTestingAdapter>
@@ -270,6 +270,28 @@ describe("VendorClientSetup", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
+  it("says so and lets go of the new app when no GitHub server needs a client any more", async () => {
+    setSecureItem("litellm-github-app-state", "mine");
+    const reply = { client_id: "Iv1.abc", client_secret: "<SECRET>", html_url: "https://github.com/apps/x" };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(reply), { status: 201 })));
+    renderSetup(null, "?code=once&state=mine", [server("notion", { needs_oauth_client: null })]);
+    expect(await screen.findByText(/No GitHub server is missing a client ID any more/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+  });
+
+  it("warns before the page is left while GitHub has not answered", async () => {
+    setSecureItem("litellm-github-app-state", "mine");
+    const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetchMock);
+    renderSetup(null, "?code=once&state=mine");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+  });
+
   it("cannot save another client until GitHub has answered, then can when GitHub refuses", async () => {
     setSecureItem("litellm-github-app-state", "mine");
     let answer = (_: Response) => {};
@@ -315,7 +337,6 @@ describe("VendorClientSetup", () => {
     expect(screen.getByLabelText("Tenant ID")).toBeInvalid();
     expect(updateMCPServer).not.toHaveBeenCalled();
   });
-
 
   it("signs Microsoft users in through the admin's tenant", async () => {
     const { onClose } = renderSetup("microsoft");

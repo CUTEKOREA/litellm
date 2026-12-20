@@ -75,6 +75,7 @@ export const VendorClientDialog: React.FC<VendorClientDialogProps> = ({
   const callbackUrl = catalog?.oauth_callback_url;
 
   const attempted = failed.length > 0 ? failed : servers;
+  const named = servers.length > 0 ? servers : failed;
 
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -99,7 +100,9 @@ export const VendorClientDialog: React.FC<VendorClientDialogProps> = ({
         </DialogHeader>
         <form className="min-w-0 space-y-4" onSubmit={handleSave}>
           <p className="text-sm text-muted-foreground">
-            {t("mcpServers.vendorClient.appliesTo", { servers: titles(servers) })}
+            {named.length > 0 || isSaving
+              ? t("mcpServers.vendorClient.appliesTo", { servers: titles(named) })
+              : t("mcpServers.vendorClient.nothingMissing", { vendor: vendorName })}
           </p>
           {callbackUrl && !createdApp && (
             <>

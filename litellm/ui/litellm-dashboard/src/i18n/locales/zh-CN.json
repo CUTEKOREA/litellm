@@ -15252,6 +15252,7 @@
     "vendorClient": {
       "title": "添加 {{vendor}} 客户端 ID",
       "appliesTo": "用于：{{servers}}",
+      "nothingMissing": "已没有缺少客户端 ID 的 {{vendor}} 服务器。如需改用此客户端，请将其复制到服务器的设置中。",
       "callbackUrl": "回调 URL",
       "copyCallback": "复制回调 URL",
       "setupGuide": "打开设置指南",
@@ -15263,7 +15264,7 @@
       "cancel": "取消",
       "save": "保存",
       "saving": "正在保存...",
-      "saved": "{{vendor}} 客户端 ID 已保存",
+      "saved": "{{vendor}} 服务器现已有客户端 ID",
       "saveFailed": "以下服务器未保存：{{servers}}。再次保存即可重试。",
       "github": {
         "description": "从这里创建 GitHub App。请输入拥有仓库的组织，未填写组织时创建的应用只能用于您的个人账户。GitHub 会请您确认，然后带着填好的客户端 ID 返回。",
