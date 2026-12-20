@@ -96,12 +96,12 @@ def missing_client_vendor(server: MCPServer | None) -> str | None:
         return None
     if not (server.is_gateway_managed_oauth2 and server.needs_user_oauth_token):
         return None
-    if (
-        server.configured_authorization_url
-        or server.configured_token_url
-        or server.configured_registration_url
-        or server.issuer_is_anchored
-    ):
+    endpoints: Final = (
+        server.configured_authorization_url,
+        server.configured_token_url,
+        server.configured_registration_url,
+    )
+    if any(endpoints) or server.issuer_is_anchored:
         return None
     if get_cimd_client_id(server):
         return None
