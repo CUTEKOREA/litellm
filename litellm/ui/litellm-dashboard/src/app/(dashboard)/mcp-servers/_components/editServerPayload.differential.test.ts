@@ -401,12 +401,13 @@ it.each([
 
 describe("the issuer on an oauth2 server", () => {
   const saved = { url: "https://mcp.example.com", auth_type: AUTH_TYPE.OAUTH2, issuer: "https://idp.example.com" };
-  const sentIssuer = (edited: EditServerFormValues) => {
+  const sent = (edited: EditServerFormValues) => {
     const ui: EditServerUiState = { ...baseUi, mcpServer: { ...baseUi.mcpServer, ...saved } };
     const result = buildEditServerPayload({ transport: "http", ...saved, ...edited }, ui);
     if (result.kind !== "ok") throw new Error("Expected valid MCP server payload");
-    return result.payload.issuer;
+    return result.payload;
   };
+  const sentIssuer = (edited: EditServerFormValues) => sent(edited).issuer;
 
   it.each([{ description: "new" }, { url: "https://moved.example.com" }])(
     "is left out of the edit %j, since the gateway may have discovered it",
@@ -418,9 +419,15 @@ describe("the issuer on an oauth2 server", () => {
   it.each([
     [{ issuer: "https://other.example.com" }, "https://other.example.com"],
     [{ issuer: "" }, ""],
-    [{ credentials: { client_id: "app" } }, saved.issuer],
+    [{ url: "https://moved.example.com", credentials: { client_id: "app" } }, saved.issuer],
   ])("is sent with the edit %j", (edited, issuer) => {
     expect(sentIssuer(edited)).toBe(issuer);
+  });
+
+  it("is recorded on a new client instead of on the server", () => {
+    const { issuer, credentials } = sent({ credentials: { client_id: "app" } });
+    expect(issuer).toBeUndefined();
+    expect(credentials).toEqual({ client_id: "app", dcr_issuer: saved.issuer, dcr_server_url: saved.url });
   });
 });
 
