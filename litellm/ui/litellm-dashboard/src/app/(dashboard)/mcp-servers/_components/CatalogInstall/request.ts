@@ -2,6 +2,13 @@ import type { DiscoverableMCPServer } from "@/components/mcp_tools/types";
 
 export type CatalogAccess = "admins" | "everyone" | "groups";
 
+export interface CatalogGrant {
+  access: CatalogAccess;
+  groups: string[];
+}
+
+export const ADMINS_ONLY: CatalogGrant = { access: "admins", groups: [] };
+
 export interface CatalogInstallRequest {
   servers: string[];
   access_groups: string[];

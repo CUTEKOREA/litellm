@@ -357,17 +357,23 @@ describe("MCPDiscovery", () => {
       expect(screen.queryByRole("button", { name: /^Select all/ })).not.toBeInTheDocument();
     });
 
-    it("keeps the ticks while the admin looks at a form, and clears them on close", async () => {
+    it("keeps the ticks and the access while the admin looks at a form, and clears both on close", async () => {
       const { rerender } = render(<MCPDiscovery {...defaultProps} />);
       await tick("Notion", "Sentry");
+      await userEvent.click(screen.getByRole("radio", { name: "Access groups" }));
+      await userEvent.type(screen.getByRole("combobox"), "support{Enter}{Escape}");
       await userEvent.click(screen.getByRole("button", { name: "Configure Linear" }));
       rerender(<MCPDiscovery {...defaultProps} isVisible={false} />);
       rerender(<MCPDiscovery {...defaultProps} />);
-      expect(await screen.findByRole("button", { name: "Add 2 servers" })).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: "Add 2 servers" })).toBeEnabled();
+      expect(screen.getByRole("radio", { name: "Access groups" })).toBeChecked();
+      expect(screen.getByText("support")).toBeInTheDocument();
 
       await userEvent.keyboard("{Escape}");
       expect(defaultProps.onClose).toHaveBeenCalledOnce();
       expect(await screen.findByRole("checkbox", { name: "Notion" })).not.toBeChecked();
+      await tick("Notion");
+      expect(screen.getByRole("radio", { name: "Admins only" })).toBeChecked();
     });
 
     it("still opens the full form from Configure and from a self-hosted server", async () => {

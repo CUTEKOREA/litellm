@@ -12,7 +12,7 @@ import { fetchDiscoverableMCPServers } from "@/components/networking";
 import { DiscoverableMCPServer, DiscoverMCPServersResponse } from "@/components/mcp_tools/types";
 import { resolveLogoSrc } from "@/lib/assetPaths";
 import { CatalogInstallBar } from "./CatalogInstall/CatalogInstallBar";
-import { isOneClick, toggled } from "./CatalogInstall/request";
+import { ADMINS_ONLY, isOneClick, toggled } from "./CatalogInstall/request";
 
 const ALL_CATEGORIES = "All";
 const CATEGORY_LABELS = new Map<string, ParseKeys>([
@@ -138,6 +138,7 @@ const MCPDiscovery: React.FC<MCPDiscoveryProps> = ({
   const [servers, setServers] = useState<DiscoverableMCPServer[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [grant, setGrant] = useState(ADMINS_ONLY);
   const [isAdding, setIsAdding] = useState(false);
   const [showProxyUrlWarning, setShowProxyUrlWarning] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -200,6 +201,7 @@ const MCPDiscovery: React.FC<MCPDiscoveryProps> = ({
 
   const handleClose = () => {
     setSelected(new Set());
+    setGrant(ADMINS_ONLY);
     onClose();
   };
 
@@ -348,6 +350,8 @@ const MCPDiscovery: React.FC<MCPDiscoveryProps> = ({
             accessToken={accessToken}
             selected={selected}
             onSelectedChange={setSelected}
+            grant={grant}
+            onGrantChange={setGrant}
             isAdding={isAdding}
             onAddingChange={setIsAdding}
             availableAccessGroups={availableAccessGroups}
