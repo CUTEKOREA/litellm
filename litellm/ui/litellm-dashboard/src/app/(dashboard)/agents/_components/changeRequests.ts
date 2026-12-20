@@ -26,12 +26,18 @@ const pageOptions = {
   getNextPageParam: (page: components["schemas"]["AgentChangePage"]) => page.next_cursor,
 };
 
-export function useManagedAgents() {
+export function useManagedAgents(target?: string) {
   const { accessToken } = useAuthorized();
+  const options = { ...readOptions, queryKey: ["agentChangeTargets"] };
   return useQuery({
-    ...readOptions,
-    queryKey: ["agentChangeTargets"],
+    ...options,
     queryFn: async () => (await getAgentsList(accessToken ?? "", false)).agents.filter(managed),
+    // A newly granted agent can take several seconds to reach every worker.
+    refetchInterval: ({ state }) => {
+      if (target === undefined || state.status !== "success" || state.dataUpdateCount > 4) return false;
+      if (state.data?.some((agent) => !target || agent.agent_id === target)) return false;
+      return 1000 * state.dataUpdateCount;
+    },
   });
 }
 
