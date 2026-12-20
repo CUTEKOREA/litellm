@@ -469,6 +469,21 @@ describe("MCPServers catalog install", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
+  it("shows newly added servers without a reload", async () => {
+    vi.mocked(networking.installMCPServers).mockResolvedValue({
+      imported: [{ name: "notion", alias: "notion", server_id: "1" }],
+      skipped: [],
+      errors: [],
+    });
+    renderPage("");
+    expect(await screen.findByText("Alpha")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Add New MCP Server/ }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Notion" }));
+    vi.mocked(networking.fetchMCPServers).mockResolvedValue(urlServers);
+    await userEvent.click(screen.getByRole("button", { name: "Add 1 server" }));
+    expect(await screen.findByText("Bravo")).toBeInTheDocument();
+  });
+
   it("keeps the choices on the way back from a form, and starts over on a new add", async () => {
     renderPage("");
     await userEvent.click(await screen.findByRole("button", { name: /Add New MCP Server/ }));
@@ -483,20 +498,5 @@ describe("MCPServers catalog install", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     await userEvent.click(await screen.findByRole("button", { name: /Add New MCP Server/ }));
     expect(await screen.findByRole("checkbox", { name: "Notion" })).not.toBeChecked();
-  });
-
-  it("shows newly added servers without a reload", async () => {
-    vi.mocked(networking.installMCPServers).mockResolvedValue({
-      imported: [{ name: "notion", alias: "notion", server_id: "1" }],
-      skipped: [],
-      errors: [],
-    });
-    renderPage("");
-    expect(await screen.findByText("Alpha")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /Add New MCP Server/ }));
-    await userEvent.click(await screen.findByRole("checkbox", { name: "Notion" }));
-    vi.mocked(networking.fetchMCPServers).mockResolvedValue(urlServers);
-    await userEvent.click(screen.getByRole("button", { name: "Add 1 server" }));
-    expect(await screen.findByText("Bravo")).toBeInTheDocument();
   });
 });
