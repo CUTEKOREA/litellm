@@ -238,11 +238,13 @@ def is_resubmitted_oauth_client(supplied: dict[str, object], existing: dict[str,
 
 
 def _replaces_oauth_client(supplied: Mapping[str, object], existing: Mapping[str, object]) -> bool:
-    """A different client that names its own issuer is a whole new registration, not an edit of the saved one."""
+    """The edit form names the issuer of each client it saves. A different client from there replaces one the gateway
+    registered or one saved without an issuer, but only corrects one the form saved, whose blank fields stay."""
     return bool(
         supplied.get("client_id")
         and supplied.get("dcr_issuer")
         and existing.get("client_id")
+        and (existing.get("redirect_uris") or not existing.get("dcr_issuer"))
         and _decrypted_credential_field(supplied, "client_id") != _decrypted_credential_field(existing, "client_id")
     )
 
