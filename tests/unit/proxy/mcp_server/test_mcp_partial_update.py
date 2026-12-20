@@ -1400,6 +1400,7 @@ _REGISTERED_CLIENT = {**_FORM_CLIENT, "redirect_uris": ["https://old-gateway.exa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("server_issuer", [None, "https://idp.example"])
 @pytest.mark.parametrize("saved,submitted,is_kept", [
     ({"client_id": "old-client"}, {"client_id": "new-client", "dcr_issuer": "https://idp.example"}, False),
     (_REGISTERED_CLIENT, {"client_id": "new-client", "dcr_issuer": "https://idp.example"}, False),
@@ -1409,16 +1410,19 @@ _REGISTERED_CLIENT = {**_FORM_CLIENT, "redirect_uris": ["https://old-gateway.exa
     ({"client_id": "old-client"}, {"client_id": "new-client"}, True),
     ({}, {"client_id": "new-client", "dcr_issuer": "https://idp.example"}, True),
 ])
-async def test_form_client_drops_a_replaced_registration_and_keeps_a_corrected_one(saved, submitted, is_kept):
+async def test_form_client_drops_a_replaced_registration_only_where_the_server_has_no_issuer(
+    saved, submitted, is_kept, server_issuer
+):
     stored = {**saved, "client_secret": "saved-secret", "token_endpoint_auth_method": "client_secret_basic"}
     registration = {key: value for key, value in stored.items() if key not in ("client_id", "dcr_issuer")}
     prisma = _mock_prisma()
-    prisma.db.litellm_mcpservertable.find_unique.return_value = _existing_row(
-        "oauth2", {**stored, "upstream_resource": "api://resource"}
-    )
+    row = _existing_row("oauth2", {**stored, "upstream_resource": "api://resource"})
+    row.issuer = server_issuer
+    prisma.db.litellm_mcpservertable.find_unique.return_value = row
     request = UpdateMCPServerRequest(server_id="test-server", auth_type="oauth2", credentials=submitted)
     await update_mcp_server(prisma, request, "test-user")
     written = prisma.db.litellm_mcpservertable.update.call_args.kwargs["data"]
     credentials = json.loads(written["credentials"])
-    assert {key: credentials[key] for key in registration if key in credentials} == (registration if is_kept else {})
+    kept = {key: credentials[key] for key in registration if key in credentials}
+    assert kept == (registration if is_kept or server_issuer else {})
     assert credentials["upstream_resource"] == "api://resource"

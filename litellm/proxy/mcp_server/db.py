@@ -237,13 +237,17 @@ def is_resubmitted_oauth_client(supplied: dict[str, object], existing: dict[str,
     )
 
 
-def _replaces_oauth_client(supplied: Mapping[str, object], existing: Mapping[str, object]) -> bool:
-    """The edit form names the issuer of each client it saves. A different client from there replaces one the gateway
-    registered or one saved without an issuer, but only corrects one the form saved, whose blank fields stay."""
+def _replaces_oauth_client(
+    supplied: Mapping[str, object], existing: Mapping[str, object], server_issuer: str | None
+) -> bool:
+    """The edit form names the issuer of each client it saves. On a server without an issuer of its own, a different
+    client from there replaces one the gateway registered or one saved without an issuer, so nothing of it stays.
+    Anywhere else it corrects a client an admin saved, whose blank fields stay."""
     return bool(
         supplied.get("client_id")
         and supplied.get("dcr_issuer")
         and existing.get("client_id")
+        and not server_issuer
         and (existing.get("redirect_uris") or not existing.get("dcr_issuer"))
         and _decrypted_credential_field(supplied, "client_id") != _decrypted_credential_field(existing, "client_id")
     )
@@ -1606,7 +1610,7 @@ async def update_mcp_server(
                 # rotation additionally drops the previous app's stale minted token keys.
                 replaced_fields: Final = (
                     _OAUTH_CLIENT_CREDENTIAL_FIELDS
-                    if _replaces_oauth_client(supplied, existing_credentials)
+                    if _replaces_oauth_client(supplied, existing_credentials, old_issuer)
                     else frozenset[str]()
                 )
                 kept_credentials: Final = {
