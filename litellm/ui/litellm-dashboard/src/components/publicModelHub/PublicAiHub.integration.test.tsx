@@ -1,4 +1,4 @@
-import { fireEvent, render, within } from "@testing-library/react";
+import { act, fireEvent, render, within } from "@testing-library/react";
 import { Tabs } from "@base-ui/react/tabs";
 import userEvent from "@testing-library/user-event";
 import { renderToString } from "react-dom/server";
@@ -1008,4 +1008,53 @@ it("filters skills by tag and scan status, searches people, and scopes filters t
   );
   await user.click(screen.getByRole("tab", { name: "Model Hub" }));
   expect(screen.queryByRole("combobox", { name: "Filter by tag" })).not.toBeInTheDocument();
+});
+
+it("stays on the hub while discovery retries for a saved worker session", async () => {
+  const url = "https://worker.example";
+  const token = tokenExpiringIn(3600);
+  sessionStorage.setItem("litellm_selected_worker_id", "primary");
+  sessionStorage.setItem("litellm_worker_url", url);
+  sessionStorage.setItem("litellm_worker_sessions", JSON.stringify({ primary: { url, token } }));
+  vi.resetModules();
+  vi.doUnmock("@/app/(dashboard)/hooks/uiSettings/useUISettings");
+  vi.doUnmock("@/components/networking");
+  vi.doUnmock("@/lib/telemetry/uiEvents");
+  vi.doUnmock("next/navigation");
+  vi.doUnmock("next-themes");
+
+  const recovery = Promise.withResolvers<Response>();
+  const discovery = vi
+    .fn()
+    .mockImplementationOnce(() => Promise.resolve(new Response(null, { status: 503 })))
+    .mockImplementationOnce(() => Promise.resolve(new Response(null, { status: 503 })))
+    .mockReturnValue(recovery.promise);
+  vi.mocked(fetch).mockImplementation(async (input) => {
+    const path = new URL(input instanceof Request ? input.url : String(input), window.location.href).pathname;
+    if (path === "/litellm/.well-known/litellm-ui-config") return discovery();
+    if (path === "/get/ui_settings") return Response.json(requiresAuth.data);
+    if (path === "/public/model_hub/info") return Response.json(hubInfo);
+    if (path === MODEL_HUB_PATH) return Response.json(page([]));
+    if (path === SKILL_HUB_PATH) return Response.json({ plugins: [] });
+    return Response.json({ detail: "Not found" }, { status: 404 });
+  });
+
+  try {
+    const { AuthProvider } = await import("@/contexts/AuthContext");
+    const { default: Hub } = await import("./PublicAiHub");
+    renderWithProviders(
+      <AuthProvider>
+        <Hub accessToken={null} />
+      </AuthProvider>,
+    );
+    await waitFor(() => expect(discovery).toHaveBeenCalledTimes(3), { timeout: 2500 });
+    expect(replaceMock).not.toHaveBeenCalled();
+    await act(async () => {
+      recovery.resolve(Response.json({ is_control_plane: true, workers: [{ worker_id: "primary", url }] }));
+    });
+    expect(await screen.findByRole("tab", { name: "MCP Hub" })).toBeInTheDocument();
+    expect(replaceMock).not.toHaveBeenCalled();
+  } finally {
+    sessionStorage.clear();
+  }
 });
