@@ -3,7 +3,6 @@ import { parseAsString, useQueryStates } from "nuqs";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
-import { getCookie } from "@/utils/cookieUtils";
 import { type CreatedGitHubApp, exchangeGitHubCode, takeGitHubState } from "./github";
 
 const RETURN_PARAMS = { code: parseAsString, state: parseAsString };
@@ -35,15 +34,9 @@ export const useGitHubAppReturn = (): GitHubAppReturn => {
       toast.error(t("mcpServers.vendorClient.github.stateMismatch"));
       return;
     }
-    const hadSession = Boolean(getCookie("token"));
-    let askedSinceSignOut = false;
     window.addEventListener("beforeunload", (event) => {
       const app = queryClient.getQueryState(RETURNED_APP);
-      if (!app?.data && app?.fetchStatus !== "fetching") return;
-      // Once the session ends, every component redirects to login on its own, so ask once until the next sign-in.
-      const isSignedOut = hadSession && !getCookie("token");
-      if (!isSignedOut || !askedSinceSignOut) event.preventDefault();
-      askedSinceSignOut = isSignedOut;
+      if (app?.data || app?.fetchStatus === "fetching") event.preventDefault();
     });
     const receiveOnce = {
       queryKey: RETURNED_APP,

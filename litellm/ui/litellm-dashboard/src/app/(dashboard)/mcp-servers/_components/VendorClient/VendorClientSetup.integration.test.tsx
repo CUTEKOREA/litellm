@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchDiscoverableMCPServers, fetchMCPServers, updateMCPServer } from "@/components/networking";
 import type { MCPServer } from "@/components/mcp_tools/types";
 import { toast } from "@/lib/toast";
-import { clearTokenCookies, storeLoginToken } from "@/utils/cookieUtils";
 import { getSecureItem, setSecureItem } from "@/utils/secureStorage";
 import { VendorClientSetup } from "./VendorClientSetup";
 
@@ -106,7 +105,6 @@ describe("VendorClientSetup", () => {
     });
   });
   afterEach(() => {
-    clearTokenCookies();
     vi.unstubAllGlobals();
     queryClient.clear();
   });
@@ -317,25 +315,6 @@ describe("VendorClientSetup", () => {
     renderSetup(null, "?code=once&state=mine");
     await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
     expect(leavePage()).toBe(false);
-  });
-
-  it.each([
-    ["every time while signed in", true, false, [false, false, false]],
-    ["once after the session ends", true, true, [false, true, true]],
-    ["every time where sign-in uses no cookie", false, false, [false, false, false]],
-  ])("with an unsaved app, warns %s", async (_, hasCookie, endsSession, allowed) => {
-    if (hasCookie) storeLoginToken("session");
-    setSecureItem("litellm-github-app-state", "mine");
-    const reply = { client_id: "Iv1.abc", client_secret: "<SECRET>", html_url: "https://github.com/apps/x" };
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(reply), { status: 201 })));
-    renderSetup(null, "?code=once&state=mine");
-    await waitFor(() => expect(screen.getByLabelText("Client ID")).toHaveValue("Iv1.abc"));
-
-    if (endsSession) clearTokenCookies();
-    expect([leavePage(), leavePage(), leavePage()]).toEqual(allowed);
-
-    if (hasCookie) storeLoginToken("signed in again from another tab");
-    expect([leavePage(), leavePage()]).toEqual([false, false]);
   });
 
   it("cannot save another client until GitHub has answered, then can when GitHub refuses", async () => {
