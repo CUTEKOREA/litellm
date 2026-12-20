@@ -379,13 +379,13 @@ describe("MCPDiscovery", () => {
     it("keeps the ticks and the access while the admin looks at a form, and clears both on close", async () => {
       const { rerender } = render(<MCPDiscovery {...defaultProps} />);
       await tick("Notion", "Sentry");
-      await userEvent.click(screen.getByRole("radio", { name: "Access groups" }));
+      await userEvent.click(screen.getByRole("radio", { name: "MCP access groups" }));
       await userEvent.type(screen.getByRole("combobox"), "support{Enter}{Escape}");
       await userEvent.click(screen.getByRole("button", { name: "Configure Linear" }));
       rerender(<MCPDiscovery {...defaultProps} isVisible={false} />);
       rerender(<MCPDiscovery {...defaultProps} />);
       expect(await screen.findByRole("button", { name: "Add 2 servers" })).toBeEnabled();
-      expect(screen.getByRole("radio", { name: "Access groups" })).toBeChecked();
+      expect(screen.getByRole("radio", { name: "MCP access groups" })).toBeChecked();
       expect(screen.getByText("support")).toBeInTheDocument();
 
       await userEvent.keyboard("{Escape}");
@@ -405,7 +405,7 @@ describe("MCPDiscovery", () => {
     it("asks for a group before adding to access groups, and takes a typed one", async () => {
       render(<MCPDiscovery {...defaultProps} />);
       await tick("Notion");
-      await userEvent.click(screen.getByRole("radio", { name: "Access groups" }));
+      await userEvent.click(screen.getByRole("radio", { name: "MCP access groups" }));
       expect(screen.getByRole("button", { name: "Add 1 server" })).toBeDisabled();
       await userEvent.type(screen.getByRole("combobox"), "new-team");
       expect(screen.getByRole("listbox").closest("[data-side]")).toHaveAttribute("data-side", "top");

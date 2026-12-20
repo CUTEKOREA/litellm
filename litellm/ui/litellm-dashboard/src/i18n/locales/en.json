@@ -15538,8 +15538,8 @@
         "label": "Who can use these servers",
         "admins": "Admins only",
         "everyone": "Everyone",
-        "groups": "Access groups",
-        "groupsPlaceholder": "Choose or type access groups"
+        "groups": "MCP access groups",
+        "groupsPlaceholder": "Choose or type MCP access groups"
       },
       "add_one": "Add {{count}} server",
       "add_other": "Add {{count}} servers",
