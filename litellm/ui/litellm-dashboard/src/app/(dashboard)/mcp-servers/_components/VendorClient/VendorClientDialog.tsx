@@ -14,10 +14,8 @@ import { Label } from "@/components/ui/label";
 import { mcpVendorNames } from "@/i18n/untranslated/productNames";
 import { toast } from "@/lib/toast";
 import type { CreatedGitHubApp } from "./github";
-import { GitHubInstallDialog } from "./GitHubInstallDialog";
 import { microsoftEndpoints } from "./microsoft";
 import { saveVendorClient, type VendorClient } from "./saveVendorClient";
-import { useLeaveWarning } from "./useLeaveWarning";
 import { VendorSetupStep } from "./VendorSetupStep";
 
 interface VendorClientDialogProps {
@@ -27,6 +25,7 @@ interface VendorClientDialogProps {
   createdApp: CreatedGitHubApp | null;
   isAwaitingApp: boolean;
   onSaved: () => Promise<unknown>;
+  onFinished: (clientId: string) => void;
   onClose: () => void;
 }
 
@@ -47,6 +46,7 @@ export const VendorClientDialog: React.FC<VendorClientDialogProps> = ({
   createdApp,
   isAwaitingApp,
   onSaved,
+  onFinished,
   onClose,
 }) => {
   const { t } = useTranslation();
@@ -57,8 +57,6 @@ export const VendorClientDialog: React.FC<VendorClientDialogProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [failed, setFailed] = useState<MCPServer[]>([]);
   const [isPartlySaved, setIsPartlySaved] = useState(false);
-  const [isDone, setIsDone] = useState(false);
-  useLeaveWarning(createdApp !== null && !isDone);
   const { data: catalog } = useQuery<DiscoverMCPServersResponse>({
     queryKey: ["discoverableMCPServers"],
     queryFn: () => fetchDiscoverableMCPServers(accessToken),
@@ -88,11 +86,9 @@ export const VendorClientDialog: React.FC<VendorClientDialogProps> = ({
     setIsSaving(false);
     if (unsaved.length > 0) return;
     toast.success(t("mcpServers.vendorClient.saved", { vendor: vendorName }));
-    if (createdApp?.client_id === clientId.trim()) setIsDone(true);
-    else onClose();
+    onFinished(clientId.trim());
   };
 
-  if (isDone && createdApp) return <GitHubInstallDialog app={createdApp} onClose={onClose} />;
   return (
     <Dialog open onOpenChange={(open) => !open && !isSaving && onClose()}>
       <DialogContent className="max-h-[95vh] overflow-y-auto sm:max-w-xl">

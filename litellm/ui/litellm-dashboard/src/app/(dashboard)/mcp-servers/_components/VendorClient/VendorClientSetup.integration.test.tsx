@@ -40,19 +40,25 @@ const renderSetup = (vendor: string | null, searchParams = "") => {
   const onSaved = vi.fn().mockResolvedValue(undefined);
   const onClose = vi.fn();
   const onUrlUpdate = vi.fn();
-  render(
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const page = (isOpen: boolean) => (
     <NuqsTestingAdapter
       searchParams={searchParams}
       onUrlUpdate={onUrlUpdate}
       resetUrlUpdateQueueOnMount={false}
       hasMemory
     >
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <VendorClientSetup accessToken="tok" servers={servers} vendor={vendor} onSaved={onSaved} onClose={onClose} />
+      <QueryClientProvider client={queryClient}>
+        {isOpen && (
+          <VendorClientSetup accessToken="tok" servers={servers} vendor={vendor} onSaved={onSaved} onClose={onClose} />
+        )}
       </QueryClientProvider>
-    </NuqsTestingAdapter>,
+    </NuqsTestingAdapter>
   );
-  return { onSaved, onClose, onUrlUpdate };
+  const { rerender } = render(page(true));
+  const visitAnotherPage = () => rerender(page(false));
+  const comeBack = () => rerender(page(true));
+  return { onSaved, onClose, onUrlUpdate, visitAnotherPage, comeBack };
 };
 
 const fill = (id: string, secret: string) => {
@@ -240,6 +246,28 @@ describe("VendorClientSetup", () => {
     await waitFor(() => expect(screen.getByLabelText("Client ID")).toHaveValue("Iv1.abc"));
     await userEvent.keyboard("{Escape}");
     expect(await screen.findByLabelText("Client ID")).toHaveValue("Iv1.abc");
+  });
+
+  it("keeps the new app when the admin visits another page before GitHub answers, until it is saved", async () => {
+    setSecureItem("litellm-github-app-state", "mine");
+    let answer = (_: Response) => {};
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => (answer = resolve)));
+    vi.stubGlobal("fetch", fetchMock);
+    const { visitAnotherPage, comeBack } = renderSetup(null, "?code=once&state=mine");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    visitAnotherPage();
+    const reply = { client_id: "Iv1.abc", client_secret: "<SECRET>", html_url: "https://github.com/apps/x" };
+    answer(new Response(JSON.stringify(reply), { status: 201 }));
+
+    comeBack();
+    expect(await screen.findByLabelText("Client ID")).toHaveValue("Iv1.abc");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("link", { name: "Install on GitHub" })).toBeInTheDocument();
+
+    visitAnotherPage();
+    comeBack();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("cannot save another client until GitHub has answered, then can when GitHub refuses", async () => {
