@@ -478,6 +478,35 @@ describe("MCPServers catalog install and vendor clients", () => {
     expect(screen.getByText("Used by: Alpha")).toBeInTheDocument();
   });
 
+  it("finishes a GitHub App on the page GitHub returns to", async () => {
+    setSecureItem("litellm-github-app-state", "mine");
+    const app = { client_id: "Iv1.abc", client_secret: "<SECRET>", html_url: "https://github.com/apps/x" };
+    stubUiConfig(app);
+    renderPage("?code=once&state=mine", {}, { keepMountWrites: true });
+    expect(await screen.findByLabelText("Client ID")).toHaveValue("Iv1.abc");
+  });
+
+  it("opens the new GitHub App after the admin closed another vendor's setup", async () => {
+    setSecureItem("litellm-github-app-state", "mine");
+    const slack = { ...urlServers[1], auth_type: "oauth2", needs_oauth_client: "slack" };
+    vi.mocked(networking.fetchMCPServers).mockResolvedValue([slack]);
+    let answer = (_: Response) => {};
+    const pending = new Promise<Response>((resolve) => (answer = resolve));
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) =>
+      String(input instanceof Request ? input.url : input).includes("api.github.com")
+        ? pending
+        : Promise.resolve(new Response("{}", { status: 200 })),
+    );
+    renderPage("?code=once&state=mine", {}, { keepMountWrites: true });
+    await userEvent.click(await screen.findByRole("button", { name: "Add client ID" }));
+    await screen.findByRole("dialog", { name: "Add a client ID for Slack" });
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const app = { client_id: "Iv1.abc", client_secret: "<SECRET>", html_url: "https://github.com/apps/x" };
+    answer(new Response(JSON.stringify(app), { status: 201, headers: { "Content-Type": "application/json" } }));
+    expect(await screen.findByLabelText("Client ID")).toHaveValue("Iv1.abc");
+  });
+
   it("shows newly added servers without a reload", async () => {
     vi.mocked(networking.installMCPServers).mockResolvedValue({
       imported: [{ name: "notion", alias: "notion", server_id: "1" }],

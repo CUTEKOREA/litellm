@@ -13,17 +13,24 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { mcpVendorNames } from "@/i18n/untranslated/productNames";
 import { toast } from "@/lib/toast";
+import type { CreatedGitHubApp } from "./github";
+import { GitHubInstallDialog } from "./GitHubInstallDialog";
 import { microsoftEndpoints } from "./microsoft";
-import { saveVendorClient } from "./saveVendorClient";
+import { saveVendorClient, type VendorClient } from "./saveVendorClient";
+import { useLeaveWarning } from "./useLeaveWarning";
 import { VendorSetupStep } from "./VendorSetupStep";
 
 interface VendorClientDialogProps {
   accessToken: string;
   vendor: string;
   servers: MCPServer[];
+  createdApp: CreatedGitHubApp | null;
+  isAwaitingApp: boolean;
   onSaved: () => Promise<unknown>;
   onClose: () => void;
 }
+
+const NO_CLIENT: VendorClient = { client_id: "", client_secret: "" };
 
 const urlKey = (url: string | null | undefined) => {
   if (!url || !URL.canParse(url)) return null;
@@ -37,16 +44,21 @@ export const VendorClientDialog: React.FC<VendorClientDialogProps> = ({
   accessToken,
   vendor,
   servers,
+  createdApp,
+  isAwaitingApp,
   onSaved,
   onClose,
 }) => {
   const { t } = useTranslation();
-  const [clientId, setClientId] = useState("");
-  const [clientSecret, setClientSecret] = useState("");
+  const prefilled = createdApp ?? NO_CLIENT;
+  const [clientId, setClientId] = useState(prefilled.client_id);
+  const [clientSecret, setClientSecret] = useState(prefilled.client_secret);
   const [tenantId, setTenantId] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [failed, setFailed] = useState<MCPServer[]>([]);
   const [isPartlySaved, setIsPartlySaved] = useState(false);
+  const [isDone, setIsDone] = useState(false);
+  useLeaveWarning(createdApp !== null && !isDone);
   const { data: catalog } = useQuery<DiscoverMCPServersResponse>({
     queryKey: ["discoverableMCPServers"],
     queryFn: () => fetchDiscoverableMCPServers(accessToken),
@@ -54,7 +66,7 @@ export const VendorClientDialog: React.FC<VendorClientDialogProps> = ({
 
   const needsTenant = vendor === "microsoft";
   const required = needsTenant ? [tenantId, clientId, clientSecret] : [clientId, clientSecret];
-  const isComplete = required.every((value) => value.trim() !== "");
+  const isComplete = !isAwaitingApp && required.every((value) => value.trim() !== "");
   const vendorName = mcpVendorNames[vendor] ?? vendor;
   const urls = new Set(servers.map((server) => urlKey(server.url)));
   const presets = (catalog?.servers ?? []).filter(
@@ -76,9 +88,11 @@ export const VendorClientDialog: React.FC<VendorClientDialogProps> = ({
     setIsSaving(false);
     if (unsaved.length > 0) return;
     toast.success(t("mcpServers.vendorClient.saved", { vendor: vendorName }));
-    onClose();
+    if (createdApp?.client_id === clientId.trim()) setIsDone(true);
+    else onClose();
   };
 
+  if (isDone && createdApp) return <GitHubInstallDialog app={createdApp} onClose={onClose} />;
   return (
     <Dialog open onOpenChange={(open) => !open && !isSaving && onClose()}>
       <DialogContent className="max-h-[95vh] overflow-y-auto sm:max-w-xl">
@@ -89,7 +103,7 @@ export const VendorClientDialog: React.FC<VendorClientDialogProps> = ({
           <p className="text-sm text-muted-foreground">
             {t("mcpServers.vendorClient.appliesTo", { servers: titles(servers) })}
           </p>
-          {callbackUrl && (
+          {callbackUrl && !createdApp && (
             <>
               <VendorSetupStep vendor={vendor} callbackUrl={callbackUrl} presets={presets} />
               <div className="space-y-1">
