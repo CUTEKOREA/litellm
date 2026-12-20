@@ -36,14 +36,15 @@ export const useGitHubAppReturn = (): GitHubAppReturn => {
       return;
     }
     const hadSession = Boolean(getCookie("token"));
-    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+    let askedSinceSignOut = false;
+    window.addEventListener("beforeunload", (event) => {
       const app = queryClient.getQueryState(RETURNED_APP);
       if (!app?.data && app?.fetchStatus !== "fetching") return;
-      event.preventDefault();
-      // Once the session ends, every component redirects to login on its own, so ask only the first time.
-      if (hadSession && !getCookie("token")) window.removeEventListener("beforeunload", warnBeforeLeaving);
-    };
-    window.addEventListener("beforeunload", warnBeforeLeaving);
+      // Once the session ends, every component redirects to login on its own, so ask once until the next sign-in.
+      const isSignedOut = hadSession && !getCookie("token");
+      if (!isSignedOut || !askedSinceSignOut) event.preventDefault();
+      askedSinceSignOut = isSignedOut;
+    });
     const receiveOnce = {
       queryKey: RETURNED_APP,
       queryFn: () => exchangeGitHubCode(code),

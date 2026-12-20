@@ -333,6 +333,9 @@ describe("VendorClientSetup", () => {
 
     if (endsSession) clearTokenCookies();
     expect([leavePage(), leavePage(), leavePage()]).toEqual(allowed);
+
+    if (hasCookie) storeLoginToken("signed in again from another tab");
+    expect([leavePage(), leavePage()]).toEqual([false, false]);
   });
 
   it("cannot save another client until GitHub has answered, then can when GitHub refuses", async () => {
