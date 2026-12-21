@@ -2266,23 +2266,33 @@ if MCP_AVAILABLE:
                             )
                         },
                     )
-                _, caller_headers = operations._prepare_mcp_server_headers(
-                    server=server,
-                    mcp_server_auth_headers=None,
-                    mcp_auth_header=None,
-                    oauth2_headers=None,
-                    raw_headers=dict(raw_headers) if raw_headers is not None else None,
-                    user_api_key_auth=user_api_key_auth,
-                )
-                upstream_status, upstream_www_authenticate = await _probe_upstream_auth(
-                    server.url or "", "", caller_headers=caller_headers or types.MappingProxyType({})
-                )
-                if upstream_status == 401 and upstream_www_authenticate:
+                upstream_status, upstream_www_authenticate = await _probe_upstream_auth(server.url or "", "")
+                if (
+                    upstream_status == 401
+                    and upstream_www_authenticate
+                    and not await _upstream_accepts_caller_headers(server, raw_headers, user_api_key_auth)
+                ):
                     raise HTTPException(
                         status_code=401,
                         detail="Unauthorized",
                         headers={"www-authenticate": upstream_www_authenticate},
                     )
+
+    async def _upstream_accepts_caller_headers(
+        server: MCPServer, raw_headers: Mapping[str, str] | None, user_api_key_auth: UserAPIKeyAuth | None
+    ) -> bool:
+        _, caller_headers = operations._prepare_mcp_server_headers(
+            server=server,
+            mcp_server_auth_headers=None,
+            mcp_auth_header=None,
+            oauth2_headers=None,
+            raw_headers=dict(raw_headers) if raw_headers is not None else None,
+            user_api_key_auth=user_api_key_auth,
+        )
+        if not caller_headers:
+            return False
+        status, _ = await _probe_upstream_auth(server.url or "", "", caller_headers=caller_headers)
+        return status not in (401, 403)
 
     def _get_authorization_header_from_scope(scope: Scope) -> str | None:
         """First ``Authorization`` header value in the ASGI scope, or None."""
