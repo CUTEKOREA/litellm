@@ -52,8 +52,11 @@ describe("RolesTab", () => {
     testQueryClient.clear();
     stored.mockReset().mockReturnValue([VIEWER, CUSTOM]);
     answerWrite.mockReset().mockResolvedValue(Response.json(CUSTOM));
-    vi.stubGlobal("fetch", async (request: Request) =>
-      request.method === "GET" ? Response.json({ roles: stored(), permissions: PERMISSIONS }) : answerWrite(request),
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (request: Request) =>
+        request.method === "GET" ? Response.json({ roles: stored(), permissions: PERMISSIONS }) : answerWrite(request),
+      ),
     );
   });
 
@@ -142,6 +145,40 @@ describe("RolesTab", () => {
     await waitFor(() => expect(answerWrite).toHaveBeenCalledTimes(1));
     const sent = await answerWrite.mock.calls[0][0].json();
     expect(sent).toMatchObject({ name: "Late shift", permissions: ["mcp.from.a.newer.release"] });
+  });
+
+  it("saves the loaded version during a background refresh", async () => {
+    renderWithProviders(<RolesTab />);
+    await openEditor();
+    const refresh = Promise.withResolvers<Response>();
+    vi.mocked(fetch).mockReturnValueOnce(refresh.promise);
+    void testQueryClient.refetchQueries();
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Late shift" } });
+    await save();
+
+    await waitFor(() => expect(answerWrite).toHaveBeenCalledOnce());
+    expect(await answerWrite.mock.calls[0][0].json()).toMatchObject({ name: "Late shift", version: 3 });
+    refresh.resolve(Response.json({ roles: [VIEWER, CUSTOM], permissions: PERMISSIONS }));
+  });
+
+  it("ignores a missing role from a dismissed editor's reload after another dialog opens", async () => {
+    answerWrite.mockResolvedValueOnce(problem(409, "role-changed", "Reload this version."));
+    renderWithProviders(<RolesTab />);
+    await openEditor();
+    await save();
+
+    const reload = Promise.withResolvers<Response>();
+    vi.mocked(fetch).mockReturnValueOnce(reload.promise);
+    await userEvent.click(await screen.findByRole("button", { name: "Reload role" }));
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await userEvent.click(screen.getByRole("button", { name: "Create role" }));
+    const name = screen.getByRole("textbox", { name: "Name" });
+    fireEvent.change(name, { target: { value: "New role" } });
+
+    reload.resolve(Response.json({ roles: [VIEWER], permissions: PERMISSIONS }));
+    await waitFor(() => expect(screen.queryByText("Night shift")).not.toBeInTheDocument());
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("New role");
   });
 
   it("keeps what was typed when the role cannot be reloaded", async () => {
