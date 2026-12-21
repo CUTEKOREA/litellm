@@ -240,15 +240,14 @@ def is_resubmitted_oauth_client(supplied: dict[str, object], existing: dict[str,
 def _replaces_oauth_client(
     supplied: Mapping[str, object], existing: Mapping[str, object], server_issuer: str | None
 ) -> bool:
-    """The edit form names the issuer of each client it saves. On a server without an issuer of its own, a different
-    client from there replaces one the gateway registered or one saved without an issuer, so nothing of it stays.
-    Anywhere else it corrects a client an admin saved, whose blank fields stay."""
+    """A gateway registration records redirect URIs even on a server with a configured issuer.
+    Without that marker, a stored issuer identifies a manual client whose omitted fields stay.
+    """
     return bool(
         supplied.get("client_id")
         and supplied.get("dcr_issuer")
         and existing.get("client_id")
-        and not server_issuer
-        and (existing.get("redirect_uris") or not existing.get("dcr_issuer"))
+        and (existing.get("redirect_uris") or not (server_issuer or existing.get("dcr_issuer")))
         and _decrypted_credential_field(supplied, "client_id") != _decrypted_credential_field(existing, "client_id")
     )
 

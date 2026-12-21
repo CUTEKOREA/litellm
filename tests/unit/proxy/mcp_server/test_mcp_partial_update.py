@@ -1401,17 +1401,20 @@ _REGISTERED_CLIENT = {**_FORM_CLIENT, "redirect_uris": ["https://old-gateway.exa
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("server_issuer", [None, "https://idp.example"])
-@pytest.mark.parametrize("saved,submitted,is_kept", [
-    ({"client_id": "old-client"}, {"client_id": "new-client", "dcr_issuer": "https://idp.example"}, False),
-    (_REGISTERED_CLIENT, {"client_id": "new-client", "dcr_issuer": "https://idp.example"}, False),
-    (_FORM_CLIENT, {"client_id": "new-client", "dcr_issuer": "https://idp.example"}, True),
-    (_REGISTERED_CLIENT, {"client_id": "old-client", "dcr_issuer": "https://idp.example"}, True),
-    ({"client_id": "old-client"}, {"client_id": "old-client", "dcr_issuer": "https://idp.example"}, True),
-    ({"client_id": "old-client"}, {"client_id": "new-client"}, True),
-    ({}, {"client_id": "new-client", "dcr_issuer": "https://idp.example"}, True),
-])
-async def test_form_client_drops_a_replaced_registration_only_where_the_server_has_no_issuer(
-    saved, submitted, is_kept, server_issuer
+@pytest.mark.parametrize(
+    "saved,submitted,keep_without_issuer,keep_with_issuer",
+    [
+        ({"client_id": "old-client"}, {"client_id": "new-client", "dcr_issuer": "https://idp.example"}, False, True),
+        (_REGISTERED_CLIENT, {"client_id": "new-client", "dcr_issuer": "https://idp.example"}, False, False),
+        (_FORM_CLIENT, {"client_id": "new-client", "dcr_issuer": "https://idp.example"}, True, True),
+        (_REGISTERED_CLIENT, {"client_id": "old-client", "dcr_issuer": "https://idp.example"}, True, True),
+        ({"client_id": "old-client"}, {"client_id": "old-client", "dcr_issuer": "https://idp.example"}, True, True),
+        ({"client_id": "old-client"}, {"client_id": "new-client"}, True, True),
+        ({}, {"client_id": "new-client", "dcr_issuer": "https://idp.example"}, True, True),
+    ],
+)
+async def test_form_client_replaces_registration_but_preserves_saved_form_fields(
+    saved, submitted, keep_without_issuer, keep_with_issuer, server_issuer
 ):
     stored = {**saved, "client_secret": "saved-secret", "token_endpoint_auth_method": "client_secret_basic"}
     registration = {key: value for key, value in stored.items() if key not in ("client_id", "dcr_issuer")}
@@ -1424,5 +1427,6 @@ async def test_form_client_drops_a_replaced_registration_only_where_the_server_h
     written = prisma.db.litellm_mcpservertable.update.call_args.kwargs["data"]
     credentials = json.loads(written["credentials"])
     kept = {key: credentials[key] for key in registration if key in credentials}
-    assert kept == (registration if is_kept or server_issuer else {})
+    is_kept = keep_with_issuer if server_issuer else keep_without_issuer
+    assert kept == (registration if is_kept else {})
     assert credentials["upstream_resource"] == "api://resource"
