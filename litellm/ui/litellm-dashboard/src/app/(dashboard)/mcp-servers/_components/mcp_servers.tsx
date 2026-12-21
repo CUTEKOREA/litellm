@@ -35,7 +35,7 @@ import { MCPToolsetsTab } from "./MCPToolsetsTab";
 import CreateMCPServer from "./CreateMCPServer";
 import ImportMCPServers from "./ImportMCPServers";
 import MCPServerCard from "./MCPServerCard";
-import { groupsForNewServer, mcpPageAccess } from "./mcpAccess";
+import { groupsForNewServer, mcpPageAccess, type McpPageAccess } from "./mcpAccess";
 import { useMcpStdioEnabled } from "./StdioAvailability";
 import { MCPServerView } from "./mcp_server_view";
 import type {
@@ -159,13 +159,21 @@ function DeleteServerDialog({
   );
 }
 
-const mayDeleteServers = (isAdmin: boolean, isViewOnly: boolean, permissions: Permissions): boolean =>
-  !isViewOnly && (isAdmin || hasPermission(permissions, "mcp.server.delete"));
+const serverActions = (
+  access: McpPageAccess,
+  permissions: Permissions,
+  isViewOnly: boolean,
+  controlPlane: ReturnType<typeof useControlPlane>,
+) => ({
+  writeDenied: Boolean(controlPlane && !controlPlane.canWrite),
+  canDeleteServer: !isViewOnly && (access.isAdmin || hasPermission(permissions, "mcp.server.delete")),
+  canShare: !access.canAddServer || access.isAdmin || hasPermission(permissions, "mcp.server.connection.update"),
+  canWriteToolsets: access.canWriteToolsets && !isViewOnly,
+});
 
 const MCPServers: React.FC<MCPServerProps> = ({ accessToken, userRole, userID, isViewOnly = false }) => {
   const { t } = useTranslation();
   const controlPlane = useControlPlane();
-  const writeDenied = Boolean(controlPlane && !controlPlane.canWrite);
   const { data: mcpServers, isLoading: isLoadingServers, refetch } = useMCPServers();
 
   // Fetch health status for all servers
@@ -195,7 +203,12 @@ const MCPServers: React.FC<MCPServerProps> = ({ accessToken, userRole, userID, i
   const { permissions, isError: permissionsUnavailable, isLoading: permissionsLoading } = useMyPermissions();
   const access = mcpPageAccess(userRole, permissions);
   const { isAdmin } = access;
-  const canDeleteServer = mayDeleteServers(isAdmin, isViewOnly, permissions);
+  const { writeDenied, canDeleteServer, canShare, canWriteToolsets } = serverActions(
+    access,
+    permissions,
+    isViewOnly,
+    controlPlane,
+  );
   const {
     tab,
     setTab,
@@ -505,7 +518,7 @@ const MCPServers: React.FC<MCPServerProps> = ({ accessToken, userRole, userID, i
         />
         <CreateMCPServer
           addsDirectly={access.canAddServer}
-          canShare={!access.canAddServer || isAdmin || hasPermission(permissions, "mcp.server.connection.update")}
+          canShare={canShare}
           editable={groupsForNewServer(access)}
           userID={userID}
           accessToken={accessToken}
@@ -726,7 +739,7 @@ const MCPServers: React.FC<MCPServerProps> = ({ accessToken, userRole, userID, i
             <TabsContent value="toolsets">
               <MCPToolsetsTab
                 accessToken={accessToken}
-                canWrite={access.canWriteToolsets && !isViewOnly}
+                canWrite={canWriteToolsets}
                 managesServers={access.canReadServers}
               />
             </TabsContent>
