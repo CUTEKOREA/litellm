@@ -884,10 +884,8 @@ const ServerEditForm: React.FC<MCPServerEditProps> = ({
       setAppMayNotMatchUpstream(false);
       onSuccess(updated);
     } catch (error: any) {
-      if (
-        updating &&
-        !(error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408)
-      ) {
+      const clientError = error instanceof ApiError && error.status >= 400 && error.status < 500;
+      if (updating && (!clientError || error.status === 408)) {
         unconfirmed.current = true;
         return toast.error(t("mcpServers.serverEdit.toasts.unconfirmed"));
       }
