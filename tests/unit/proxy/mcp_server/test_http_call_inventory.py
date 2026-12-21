@@ -22,6 +22,10 @@ ALLOWED: Final = {
         "server.py",
         "_probe_upstream_auth",
     ): "Administrator-configured URL; redirects followed only on its origin while URL checks are on",
+    (
+        "server.py",
+        "_upstream_accepts_caller_headers",
+    ): "Same URL as the probe above; the caller's headers are never sent to another origin",
     ("openapi_to_mcp_generator.py", "create_tool_function.tool_function"): (
         "Destination checked before sending; a request hook keeps redirects on the starting origin"
     ),

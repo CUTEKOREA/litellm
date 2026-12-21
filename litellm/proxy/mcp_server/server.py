@@ -34,9 +34,11 @@ from litellm.constants import (
     MCP_GATEWAY_SESSION_ID_PREFIX_LENGTH,
     MCP_PEEKED_BODY_SCOPE_KEY,
 )
+from litellm.exceptions import Timeout
 from litellm.litellm_core_utils.core_helpers import as_str_mapping
 from litellm.litellm_core_utils.url_utils import SSRFError, redirect_keeps_origin
 from litellm.llms.custom_httpx.http_handler import (
+    AsyncHTTPHandler,
     get_async_httpx_client,
     httpxSpecialProvider,
 )
@@ -2278,22 +2280,6 @@ if MCP_AVAILABLE:
                         headers={"www-authenticate": upstream_www_authenticate},
                     )
 
-    async def _upstream_accepts_caller_headers(
-        server: MCPServer, raw_headers: Mapping[str, str] | None, user_api_key_auth: UserAPIKeyAuth | None
-    ) -> bool:
-        _, caller_headers = operations._prepare_mcp_server_headers(
-            server=server,
-            mcp_server_auth_headers=None,
-            mcp_auth_header=None,
-            oauth2_headers=None,
-            raw_headers=dict(raw_headers) if raw_headers is not None else None,
-            user_api_key_auth=user_api_key_auth,
-        )
-        if not caller_headers:
-            return False
-        status, _ = await _probe_upstream_auth(server.url or "", "", caller_headers=caller_headers)
-        return status not in (401, 403)
-
     def _get_authorization_header_from_scope(scope: Scope) -> str | None:
         """First ``Authorization`` header value in the ASGI scope, or None."""
         scope_headers: Final = _scope_headers(scope)
@@ -2343,12 +2329,32 @@ if MCP_AVAILABLE:
             return response.status_code, None
         return response.status_code, response.headers.get("www-authenticate")
 
+    _PROBE_PAYLOAD: Final = types.MappingProxyType(
+        {
+            "jsonrpc": "2.0",
+            "id": "litellm-mcp-auth-probe",
+            "method": "initialize",
+            "params": {
+                "protocolVersion": MCPSpecVersion.jun_2025.value,
+                "capabilities": {},
+                "clientInfo": {
+                    "name": "litellm-mcp-auth-probe",
+                    "version": "1.0.0",
+                },
+            },
+        }
+    )
+
+    def _probe_client(timeout: float) -> AsyncHTTPHandler:
+        return get_async_httpx_client(
+            llm_provider=httpxSpecialProvider.MCP,
+            params={"timeout": timeout, "event_hooks": {"request": [_keep_probe_on_its_origin]}},
+        )
+
     async def _probe_upstream_auth(
         url: str,
         auth_header: str,
         timeout: float = 5.0,
-        *,
-        caller_headers: Mapping[str, str] = types.MappingProxyType({}),
     ) -> tuple[int, str | None]:
         """JSON-RPC initialize-probe the upstream URL to check whether the token is accepted.
 
@@ -2362,42 +2368,19 @@ if MCP_AVAILABLE:
         is not swallowed by the broad fail-open ``except Exception`` below.
         """
         # A redirect hop refused by the hook falls through to the fail-open path below.
-        client: Final = get_async_httpx_client(
-            llm_provider=httpxSpecialProvider.MCP,
-            params={"timeout": timeout, "event_hooks": {"request": [_keep_probe_on_its_origin]}},
-        )
-        probe_payload: Final = {
-            "jsonrpc": "2.0",
-            "id": "litellm-mcp-auth-probe",
-            "method": "initialize",
-            "params": {
-                "protocolVersion": MCPSpecVersion.jun_2025.value,
-                "capabilities": {},
-                "clientInfo": {
-                    "name": "litellm-mcp-auth-probe",
-                    "version": "1.0.0",
-                },
-            },
-        }
+        client: Final = _probe_client(timeout)
         probe_headers: Final = {
             "Accept": "application/json, text/event-stream",
             **({"Authorization": auth_header} if auth_header else {}),
-            **caller_headers,
         }
-        probe_token: Final = _current_probe.set(_Probe(url, caller_headers))
+        probe_token: Final = _current_probe.set(_Probe(url, types.MappingProxyType({})))
         try:
             resp: Final = await client.post(
                 url=url,
                 headers=probe_headers,
-                json=probe_payload,
+                json=dict(_PROBE_PAYLOAD),
                 timeout=timeout,
             )
-            session_id: Final[str | None] = resp.headers.get("mcp-session-id")
-            if caller_headers and session_id:
-                with contextlib.suppress(httpx.HTTPError):
-                    await client.delete(
-                        str(resp.url), headers={**probe_headers, "Mcp-Session-Id": session_id}, timeout=1.0
-                    )
             return _probe_result(resp)
         except httpx.HTTPStatusError as exc:
             # AsyncHTTPHandler.post() calls raise_for_status(); a 401/403 from
@@ -2407,6 +2390,51 @@ if MCP_AVAILABLE:
         except Exception as exc:
             verbose_logger.debug("_probe_upstream_auth: probe to %s failed (%s), allowing request through", url, exc)
             return 200, None
+        finally:
+            _current_probe.reset(probe_token)
+
+    async def _upstream_accepts_caller_headers(
+        server: MCPServer,
+        raw_headers: Mapping[str, str] | None,
+        user_api_key_auth: UserAPIKeyAuth | None,
+        timeout: float = 5.0,
+    ) -> bool:
+        """Whether an upstream that challenged the bare probe lets the caller's ``extra_headers`` past its auth.
+
+        Anything short of a clear yes is False, so the caller gets the upstream's challenge.
+        """
+        _, caller_headers = operations._prepare_mcp_server_headers(
+            server=server,
+            mcp_server_auth_headers=None,
+            mcp_auth_header=None,
+            oauth2_headers=None,
+            raw_headers=dict(raw_headers) if raw_headers is not None else None,
+            user_api_key_auth=user_api_key_auth,
+        )
+        if not caller_headers:
+            return False
+        url: Final = server.url or ""
+        client: Final = _probe_client(timeout)
+        headers: Final = {"Accept": "application/json, text/event-stream", **caller_headers}
+        probe_token: Final = _current_probe.set(_Probe(url, caller_headers))
+        try:
+            # Streamed because an upstream may hold its reply open after answering
+            resp: Final[httpx.Response] = await client.post(
+                url=url, headers=headers, json=dict(_PROBE_PAYLOAD), timeout=timeout, stream=True
+            )
+        except httpx.HTTPStatusError as exc:
+            # Past auth, but the URL takes no POST: an SSE stream path or an OpenAPI base URL
+            return exc.response.status_code in (404, 405)
+        except (httpx.HTTPError, Timeout, ValueError, RuntimeError) as exc:
+            verbose_logger.debug("_upstream_accepts_caller_headers: probe to %s failed (%s)", url, exc)
+            return False
+        else:
+            session_id: Final[str | None] = resp.headers.get("mcp-session-id")
+            with contextlib.suppress(httpx.HTTPError, SSRFError):
+                await resp.aclose()
+                if session_id:
+                    await client.delete(str(resp.url), headers={**headers, "Mcp-Session-Id": session_id}, timeout=1.0)
+            return True
         finally:
             _current_probe.reset(probe_token)
 
