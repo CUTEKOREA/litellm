@@ -868,6 +868,15 @@ if MCP_AVAILABLE:
         info: Final = _redact_mcp_credentials(server).mcp_info
         return server_for_role(server.model_copy(update={"mcp_info": info}), held)
 
+    async def _supplemental_view(roles: RolesOfCaller) -> frozenset[Permission]:
+        # A failed optional lookup cannot take away an independently authorized view.
+        try:
+            return await roles.held()
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_503_SERVICE_UNAVAILABLE or roles.opened_route:
+                raise
+            return frozenset()
+
     async def _widen_server_list(
         todays: Sequence[LiteLLM_MCPServerTable], held: frozenset[Permission]
     ) -> Sequence[LiteLLM_MCPServerTable]:
@@ -1571,7 +1580,7 @@ if MCP_AVAILABLE:
             filtered: Final = connected_app_view is True or any(
                 isinstance(value, str) and value.strip() for value in (team_id, user_id)
             )
-            return todays if filtered else await _widen_server_list(todays, await roles.held())
+            return todays if filtered else await _widen_server_list(todays, await _supplemental_view(roles))
 
         return redacted_mcp_servers
 
@@ -1651,12 +1660,12 @@ if MCP_AVAILABLE:
                 for server_id in global_mcp_server_manager.get_registry()
                 if server_id not in server_status_map and (not server_ids or server_id in server_ids)
             ]
-            checked: Final = (
-                await global_mcp_server_manager.get_all_mcp_servers_with_health_unfiltered(server_ids=unchecked)
-                if unchecked
-                else []
-            )
-            server_status_map.update({server.server_id: server.status for server in checked})
+            if unchecked:
+                additional: Final = await global_mcp_server_manager.get_all_mcp_servers_with_health_unfiltered(
+                    server_ids=unchecked
+                )
+                for server in additional:
+                    server_status_map[server.server_id] = server.status
 
         return [
             {"server_id": server_id, "status": _mcp_health_status_for_response(status, include_reachability)}
@@ -2053,6 +2062,8 @@ if MCP_AVAILABLE:
             bool, Query(description="Also return the tools the server's allowlist turns off.")
         ] = False,
     ) -> Mapping[str, object]:
+        if _is_restricted_virtual_key_request(user_api_key_dict):
+            raise HTTPException(status_code=403, detail={"error": "Restricted keys cannot list management tools."})
         if user_api_key_dict.user_role != LitellmUserRoles.PROXY_ADMIN_VIEW_ONLY:
             await require(
                 user_api_key_dict,
@@ -2119,20 +2130,14 @@ if MCP_AVAILABLE:
             name_client_ip=client_ip,
             match_name=True,
         )
-        held: Final = (
-            frozenset[Permission]()
-            if is_restricted_virtual_key or _user_is_full_admin(user_api_key_dict)
-            else await roles.held()
-        )
         views_all: Final = _get_user_mcp_management_mode() == "view_all"
         in_catalog: Final = (
-            (views_all or Permission.MCP_SERVER_READ in held)
+            (views_all or not _user_is_full_admin(user_api_key_dict))
             and not is_restricted_virtual_key
             and resolved is not None
             and resolved.table.approval_status in (None, MCPApprovalStatus.active, "approved")
             and global_mcp_server_manager.get_mcp_server_by_id(resolved.table.server_id) is not None
         )
-        shown_by_role: Final = in_catalog and Permission.MCP_SERVER_READ in held
         try:
             authorized: Final = await authorize_mcp_server(
                 resolved,
@@ -2149,10 +2154,13 @@ if MCP_AVAILABLE:
                 non_admin_missing="not_found",
                 allow_catalog_view=views_all and in_catalog,
             )
-        except HTTPException:
-            if resolved is None or not shown_by_role:
+        except HTTPException as refusal:
+            if refusal.status_code != 403 or resolved is None or not in_catalog:
                 raise
-            return _role_view(await _health_for_role(resolved.table, held, include_reachability), held)
+            required: Final = await roles.held()
+            if Permission.MCP_SERVER_READ not in required:
+                raise
+            return _role_view(await _health_for_role(resolved.table, required, include_reachability), required)
         mcp_server: Final = authorized.table
         from_db: Final = authorized.source == "db"
 
@@ -2180,7 +2188,10 @@ if MCP_AVAILABLE:
         # goes through the non-admin sanitizer
         if not _user_is_full_admin(user_api_key_dict):
             todays: Final = _sanitize_mcp_server_for_non_admin(redacted)
-            return union_of_views(todays, _role_view(mcp_server, held)) if shown_by_role else todays
+            held: Final = await _supplemental_view(roles) if in_catalog else frozenset[Permission]()
+            return (
+                union_of_views(todays, _role_view(mcp_server, held)) if Permission.MCP_SERVER_READ in held else todays
+            )
         return redacted
 
     @router.post(
@@ -3572,12 +3583,19 @@ if MCP_AVAILABLE:
             f in payload_fields_set for f in ADMIN_CONFIGURED_OAUTH_URL_FIELDS
         )
 
-        # try to update the mcp server
+        # Only the row locked by the write can establish which changes belong to this actor.
+        audit_before: LiteLLM_MCPServerTable | None = None  # rebind-ok: supplied inside the transaction
+
+        def remember_before(stored: LiteLLM_MCPServerTable | None) -> None:
+            nonlocal audit_before
+            audit_before = stored  # rebind-ok: see declaration
+
         mcp_server_record_updated: Final = await update_mcp_server(
             prisma_client,
             payload,
             touched_by=user_api_key_dict.user_id or LITELLM_PROXY_ADMIN_NAME,
             fields_set=payload_fields_set,
+            snapshot_before=remember_before if is_audit_logging_enabled() else None,
             stamp_oauth_urls=url_fields_updated or "mcp_info" in payload_fields_set,
         )
 
@@ -3593,7 +3611,7 @@ if MCP_AVAILABLE:
             "updated",
             payload.server_id,
             user_api_key_dict,
-            before=old_server_record,
+            before=audit_before,
             after=mcp_server_record_updated,
             changed_by=litellm_changed_by,
         )
