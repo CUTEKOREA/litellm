@@ -21,7 +21,7 @@ describe("GitHub App", () => {
     expect(form.method).toBe("post");
     expect(form.action).toBe(`https://github.com/organizations/acme/settings/apps/new?state=${state}`);
     const manifest = JSON.parse(String(new FormData(form).get("manifest")));
-    expect(manifest).toEqual({
+    const expectedManifest = {
       name: expect.stringMatching(/^LiteLLM MCP .{4}$/),
       url: "https://gateway.example.com",
       redirect_url: `${window.location.origin}${window.location.pathname}`,
@@ -36,7 +36,8 @@ describe("GitHub App", () => {
         statuses: "read",
         members: "read",
       },
-    });
+    };
+    expect(manifest).toEqual(expectedManifest);
     expect(takeGitHubState()).toBeNull();
   });
 

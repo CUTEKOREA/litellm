@@ -5,7 +5,7 @@ import { checkTokenValidity, decodeToken } from "@/utils/jwtUtils";
 import { useEffect, useMemo } from "react";
 import { effectiveSessionRole, formatUserRole, isViewOnlySessionRole, userRoleDisplayLabel } from "@/utils/roles";
 import { useCurrentUser } from "./currentUser/useCurrentUser";
-import { redirectToLogin } from "./redirectToLogin";
+import { redirectToLogin, resetLoginWarning } from "./redirectToLogin";
 import { useUIConfig } from "./uiConfig/useUIConfig";
 import { useControlPlane } from "@/contexts/ControlPlaneContext";
 
@@ -30,12 +30,12 @@ const useAuthorized = () => {
   useEffect(() => {
     if (controlPlane || isLoading) return;
 
-    if (!isAuthorized) {
-      if (token) {
-        clearTokenCookies();
-      }
-      redirectToLogin();
+    if (isAuthorized) {
+      resetLoginWarning();
+      return;
     }
+    if (token) clearTokenCookies();
+    redirectToLogin();
   }, [controlPlane, isLoading, isAuthorized, token]);
 
   if (controlPlane) {

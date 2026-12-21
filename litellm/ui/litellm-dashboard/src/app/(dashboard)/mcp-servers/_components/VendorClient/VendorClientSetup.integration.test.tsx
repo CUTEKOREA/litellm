@@ -7,6 +7,7 @@ import { fetchDiscoverableMCPServers, fetchMCPServers, updateMCPServer } from "@
 import type { MCPServer } from "@/components/mcp_tools/types";
 import { toast } from "@/lib/toast";
 import { getSecureItem, setSecureItem } from "@/utils/secureStorage";
+import { redirectToLogin } from "../../../hooks/redirectToLogin";
 import { VendorClientSetup } from "./VendorClientSetup";
 
 vi.mock("@/components/networking", () => ({
@@ -14,6 +15,7 @@ vi.mock("@/components/networking", () => ({
   fetchMCPServers: vi.fn(),
   updateMCPServer: vi.fn(),
   getProxyBaseUrl: () => "",
+  getUiPageUrl: (url: string) => url,
   serverRootPath: "",
 }));
 vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -315,6 +317,27 @@ describe("VendorClientSetup", () => {
     renderSetup(null, "?code=once&state=mine");
     await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
     expect(leavePage()).toBe(false);
+  });
+
+  it("asks once for automatic login redirects but keeps warning on manual exits after the admin stays", async () => {
+    const replace = vi.fn(leavePage);
+    vi.stubGlobal("location", { ...window.location, replace });
+    setSecureItem("litellm-github-app-state", "mine");
+    const reply = { client_id: "Iv1.abc", client_secret: "<SECRET>", html_url: "https://github.com/apps/x" };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(reply), { status: 201 })));
+    const { visitAnotherPage } = renderSetup(null, "?code=once&state=mine");
+    await screen.findByLabelText("Client ID");
+    visitAnotherPage();
+    redirectToLogin();
+    expect(replace).toHaveReturnedWith(false);
+    await new Promise((resolve) => setTimeout(resolve));
+    redirectToLogin();
+    expect(replace).toHaveBeenCalledOnce();
+    expect(leavePage()).toBe(false);
+    queryClient.clear();
+    expect(leavePage()).toBe(true);
+    redirectToLogin();
+    expect(replace).toHaveBeenCalledTimes(2);
   });
 
   it("cannot save another client until GitHub has answered, then can when GitHub refuses", async () => {

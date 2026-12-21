@@ -2,6 +2,7 @@ import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseAsString, useQueryStates } from "nuqs";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { warnBeforeLeaving } from "../../../hooks/redirectToLogin";
 import { toast } from "@/lib/toast";
 import { type CreatedGitHubApp, exchangeGitHubCode, takeGitHubState } from "./github";
 
@@ -34,17 +35,21 @@ export const useGitHubAppReturn = (): GitHubAppReturn => {
       toast.error(t("mcpServers.vendorClient.github.stateMismatch"));
       return;
     }
-    window.addEventListener("beforeunload", (event) => {
-      const app = queryClient.getQueryState(RETURNED_APP);
-      if (app?.data || app?.fetchStatus === "fetching") event.preventDefault();
-    });
     const receiveOnce = {
       queryKey: RETURNED_APP,
       queryFn: () => exchangeGitHubCode(code),
       gcTime: Infinity,
       retry: false,
     };
-    queryClient.fetchQuery(receiveOnce).catch(() => toast.error(t("mcpServers.vendorClient.github.exchangeFailed")));
+    const receiving = queryClient.fetchQuery(receiveOnce);
+    const clearWarning = warnBeforeLeaving();
+    const unsubscribe = queryClient.getQueryCache().subscribe(() => {
+      const app = queryClient.getQueryState(RETURNED_APP);
+      if (app && (app.data || app.fetchStatus !== "idle")) return;
+      unsubscribe();
+      clearWarning();
+    });
+    receiving.catch(() => toast.error(t("mcpServers.vendorClient.github.exchangeFailed")));
   }, [code, state, setReturn, queryClient, t]);
 
   return {
