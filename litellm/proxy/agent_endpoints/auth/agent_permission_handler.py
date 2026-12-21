@@ -829,12 +829,11 @@ EffectiveAuthContexts: TypeAlias = Callable[[UserAPIKeyAuth], Awaitable[Sequence
 
 
 async def _team_creations(team_ids: tuple[str, ...], user_id: str | None) -> frozenset[str]:
-    from litellm.proxy.agent_endpoints.change_request_flag import change_requests_enabled
     from litellm.proxy.proxy_server import prisma_client
 
     if not team_ids or not user_id or prisma_client is None:
         return frozenset()
-    if not change_requests_enabled() or agent_access_default_deny():
+    if agent_access_default_deny():
         return frozenset()
     # A team's first explicit allowlist would revoke its access to every other agent.
     # Its deployed creation already records the team and its generation atomically.

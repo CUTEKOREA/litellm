@@ -579,6 +579,25 @@ class TestAgentRequestHandler:
             )
         } == {"alpha", "beta"}
 
+    async def test_disabling_proposals_keeps_previously_deployed_team_agents_visible(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from litellm.proxy import proxy_server
+
+        registry: Final = _registry_with("deployed", "unrelated")
+        member: Final = UserAPIKeyAuth(user_id="alice", team_id="team-a", user_role=LitellmUserRoles.INTERNAL_USER)
+        database: Final = AsyncMock()
+        database.writer_db.query_raw.return_value = [{"resource_id": _agent_id(registry, "deployed")}]
+        monkeypatch.setattr(proxy_server, "prisma_client", database)
+
+        async def unrestricted(_: UserAPIKeyAuth) -> AgentAccess:
+            return UnrestrictedAgentAccess()
+
+        for enabled in (True, False):
+            monkeypatch.setattr(proxy_server, "general_settings", {"enable_change_requests": enabled})
+            listed: Final = await accessible_agents(member, registry.get_agent_list(), unrestricted, _single_context)
+            assert [agent.agent_name for agent in listed] == ["deployed"]
+
     async def test_accessible_agents_lists_only_granted_agents(self):
         """A grant for one agent lists that agent and hides the ungranted one."""
         registry: Final = _registry_with("alpha", "beta")
