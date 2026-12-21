@@ -548,12 +548,12 @@ function MCPServerCard({ server, onApprove, onReject, canDecide, requiredFields 
 interface MCPSubmissionsTabProps {
   accessToken: string | null;
   userID: string | null;
-  access: Pick<McpPageAccess, "isAdmin" | "canDecideSubmissions">;
+  access: Pick<McpPageAccess, "isFullAdmin" | "canDecideSubmissions">;
 }
 
 export function MCPSubmissionsTab({ accessToken, userID, access }: MCPSubmissionsTabProps) {
   const { t } = useTranslation();
-  const canEditRules = access.isAdmin;
+  const canEditRules = access.isFullAdmin;
   const [summary, setSummary] = useState<MCPSubmissionsSummary>(EMPTY_SUMMARY);
   const [{ sub_search: search, sub_status: statusFilter }, setSubmissionFilters] =
     useQueryStates(submissionFilterParsers);
@@ -639,7 +639,7 @@ export function MCPSubmissionsTab({ accessToken, userID, access }: MCPSubmission
   function confirmDecision(server: MCPServer, action: "approve" | "reject") {
     const decision = {
       serverId: server.server_id,
-      updatedAt: access.isAdmin ? undefined : server.updated_at,
+      updatedAt: access.isFullAdmin ? undefined : server.updated_at,
       serverName: server.alias ?? server.server_name ?? server.server_id,
       action,
       ...(action === "reject" && { isCurrentlyActive: server.approval_status === "active" }),

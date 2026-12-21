@@ -8,6 +8,7 @@ import {
   rejectMCPServer,
   updateConfigFieldSetting,
 } from "@/components/networking";
+import { mcpPageAccess } from "./mcpAccess";
 import { MCPSubmissionsTab } from "./MCPSubmissionsTab";
 import type { OnUrlUpdateFunction } from "nuqs/adapters/testing";
 import { act, fireEvent, renderWithProviders, screen, waitFor } from "@/../tests/test-utils";
@@ -25,9 +26,9 @@ vi.mock("@/lib/toast", () => ({
 }));
 
 const token = "token";
-const ADMIN = { isAdmin: true, canDecideSubmissions: true };
-const REVIEWER = { isAdmin: false, canDecideSubmissions: true };
-const READER = { isAdmin: false, canDecideSubmissions: false };
+const ADMIN = { isFullAdmin: true, canDecideSubmissions: true };
+const REVIEWER = { isFullAdmin: false, canDecideSubmissions: true };
+const READER = { isFullAdmin: false, canDecideSubmissions: false };
 
 const pendingSubmission: MCPServer = {
   server_id: "submission-1",
@@ -104,6 +105,31 @@ describe("MCPSubmissionsTab", () => {
     await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
     expect(vi.mocked(request).mock.calls[0].slice(0, 2)).toEqual([token, "submission-1"]);
     expect(vi.mocked(request).mock.calls[0].at(-1)).toBe(pendingSubmission.updated_at);
+  });
+
+  it("sends the displayed version when an admin viewer with a review grant approves a submission", async () => {
+    const access = mcpPageAccess("Admin", ["mcp.submission.decide"], true);
+    const items = [{ ...pendingSubmission, submitted_by: "ann" }];
+    vi.mocked(fetchMCPSubmissions).mockResolvedValue({ ...submissionSummary, items });
+    renderWithProviders(<MCPSubmissionsTab accessToken={token} userID="reviewer" access={access} />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    const [, confirm] = await screen.findAllByRole("button", { name: "Approve" });
+    await userEvent.click(confirm);
+
+    expect(approveMCPServer).toHaveBeenCalledWith(token, pendingSubmission.server_id, pendingSubmission.updated_at);
+    expect(screen.queryByText("Submission Rules")).not.toBeInTheDocument();
+  });
+
+  it("keeps submissions read-only for an admin viewer without a decision grant", async () => {
+    const access = mcpPageAccess("Admin", [], true);
+    const items = [{ ...pendingSubmission, submitted_by: "ann" }];
+    vi.mocked(fetchMCPSubmissions).mockResolvedValue({ ...submissionSummary, items });
+    renderWithProviders(<MCPSubmissionsTab accessToken={token} userID="reviewer" access={access} />);
+
+    expect(await screen.findByText(pendingSubmission.alias!)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Approve|Reject/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("Submission Rules")).not.toBeInTheDocument();
   });
 
   it("gives a reviewer no say over their own submission", async () => {

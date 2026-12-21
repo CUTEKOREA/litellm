@@ -13,6 +13,7 @@ import {
 
 const NOTHING = {
   isAdmin: false,
+  isFullAdmin: false,
   canViewLiveConnections: false,
   canReadServers: false,
   canAddServer: false,
@@ -38,6 +39,14 @@ describe("mcpPageAccess", () => {
     ["mcp.toolset.write", "canWriteToolsets"],
   ])("lets %s open only %s", (permission, action) => {
     expect(mcpPageAccess("Internal User", [permission])).toEqual({ ...NOTHING, [action]: true });
+  });
+
+  it("keeps the admin viewer's read access and limits creation to the delegated form", () => {
+    const viewer = mcpPageAccess("Admin", ["mcp.server.create"], true);
+    expect(viewer.canReadServers).toBe(true);
+    expect(viewer.canAddServer).toBe(true);
+    expect(groupsForNewServer(viewer).has("proxy_admin")).toBe(false);
+    expect(viewer.canWriteToolsets).toBe(false);
   });
 
   it("ignores a permission from a newer release", () => {
@@ -66,9 +75,9 @@ describe("editableGroups", () => {
 
 describe("groupsForNewServer", () => {
   it.each([
-    ["a role that adds servers", { isAdmin: false, canAddServer: true }, false],
-    ["someone who submits one for review", { isAdmin: false, canAddServer: false }, true],
-    ["a proxy admin", { isAdmin: true, canAddServer: true }, true],
+    ["a role that adds servers", { isFullAdmin: false, canAddServer: true }, false],
+    ["someone who submits one for review", { isFullAdmin: false, canAddServer: false }, true],
+    ["a proxy admin", { isFullAdmin: true, canAddServer: true }, true],
   ])("answers for %s whether the proxy admin settings are open", (_, access, expected) => {
     const groups = groupsForNewServer(access);
     expect(groups.has("proxy_admin")).toBe(expected);
@@ -88,7 +97,7 @@ describe("canChooseAuthType", () => {
 });
 
 describe("canDecideSubmission", () => {
-  const reviewer = { isAdmin: false, canDecideSubmissions: true };
+  const reviewer = { isFullAdmin: false, canDecideSubmissions: true };
   const pending = { approval_status: "pending_review", submitted_by: "ann" } as const;
 
   it.each([
@@ -103,8 +112,8 @@ describe("canDecideSubmission", () => {
 
   it("leaves a proxy admin every decision and a reader none", () => {
     const own = { approval_status: "active", submitted_by: "bob" } as const;
-    expect(canDecideSubmission(own, { isAdmin: true, canDecideSubmissions: true }, "bob")).toBe(true);
-    expect(canDecideSubmission(pending, { isAdmin: false, canDecideSubmissions: false }, "bob")).toBe(false);
+    expect(canDecideSubmission(own, { isFullAdmin: true, canDecideSubmissions: true }, "bob")).toBe(true);
+    expect(canDecideSubmission(pending, { isFullAdmin: false, canDecideSubmissions: false }, "bob")).toBe(false);
   });
 });
 
