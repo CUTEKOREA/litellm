@@ -908,7 +908,9 @@ if MCP_AVAILABLE:
                     use_tool_list_cache=False,
                 )
         except MCPUpstreamAuthError as e:
-            raise _relay_upstream_auth_http_exception(e, request) from e
+            raise HTTPException(
+                status_code=e.status_code, detail={"error": "The MCP server did not authorize the tool listing."}
+            ) from e
         except Exception as e:
             verbose_logger.exception("Could not list tools of MCP server %s for management", server.server_id)
             reason: Final = hide_upstream_details(str(e), server)

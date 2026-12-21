@@ -5350,7 +5350,7 @@ async def test_a_management_listing_uses_the_callers_profile_and_scans_descripti
 
 class _RefusingUpstream(ProfileUpstream):
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(401)
+        return httpx2.Response(401, headers={"WWW-Authenticate": "Bearer"})
 
 
 @pytest.mark.asyncio
@@ -5369,6 +5369,7 @@ async def test_a_management_listing_keeps_the_upstreams_status_and_hides_its_tex
 
     said: Final = str(refused.value.detail)
     assert refused.value.status_code == 401
+    assert not refused.value.headers
     assert "tickets.example.com" not in said and DEFAULT_CREDENTIAL not in said
 
 

@@ -1652,18 +1652,14 @@ if MCP_AVAILABLE:
                 if server.server_id not in server_status_map:
                     server_status_map[server.server_id] = server.status
 
-        check_remaining: Final = not _is_restricted_virtual_key_request(user_api_key_dict) and await roles.holds(
-            Permission.MCP_SERVER_HEALTH_RUN
-        )
-        unchecked: Final[list[str]] = (
-            [
-                server_id
-                for server_id in global_mcp_server_manager.get_registry()
-                if server_id not in server_status_map and (not server_ids or server_id in server_ids)
-            ]
-            if check_remaining
-            else []
-        )
+        restricted: Final = _is_restricted_virtual_key_request(user_api_key_dict)
+        check_remaining: Final = not restricted and Permission.MCP_SERVER_HEALTH_RUN in await _supplemental_view(roles)
+        candidates: Final = global_mcp_server_manager.get_registry() if check_remaining else ()
+        unchecked: Final = [
+            server_id
+            for server_id in candidates
+            if server_id not in server_status_map and (not server_ids or server_id in server_ids)
+        ]
         additional: Final = (
             await global_mcp_server_manager.get_all_mcp_servers_with_health_unfiltered(server_ids=unchecked)
             if unchecked

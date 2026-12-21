@@ -4712,19 +4712,27 @@ class TestHealthCheckServers:
     """Test suite for health check servers endpoint"""
 
     @pytest.mark.asyncio
-    async def test_health_check_all_servers(self):
+    @pytest.mark.parametrize("role_store_unavailable", [False, True])
+    async def test_health_check_all_servers(self, role_store_unavailable: bool) -> None:
         """
         Test health check for all accessible servers
 
         Scenario: User has access to 2 servers, checks all
         Expected: Returns health status for both servers
         """
+        from litellm.proxy.management.roles.authorize import CallerRoles
         from litellm.proxy.management_endpoints.mcp_management_endpoints import (
             health_check_servers,
         )
 
-        # Mock user auth
-        mock_user_auth = generate_mock_user_api_key_auth()
+        mock_user_auth: Final = generate_mock_user_api_key_auth(
+            user_role=LitellmUserRoles.INTERNAL_USER if role_store_unavailable else LitellmUserRoles.PROXY_ADMIN
+        )
+        db: Final = MagicMock()
+        db.writer_db.query_raw = AsyncMock(side_effect=ConnectionError("Role store unavailable"))
+        roles: Final = (
+            CallerRoles(user_id=mock_user_auth.user_id, prisma_client=db) if role_store_unavailable else CallerRoles()
+        )
 
         # Mock health check results
         mock_health_result_1 = generate_mock_mcp_server_db_record(
@@ -4764,6 +4772,7 @@ class TestHealthCheckServers:
             result = await health_check_servers(
                 server_ids=None,
                 user_api_key_dict=mock_user_auth,
+                roles=roles,
             )
 
             # Verify results
