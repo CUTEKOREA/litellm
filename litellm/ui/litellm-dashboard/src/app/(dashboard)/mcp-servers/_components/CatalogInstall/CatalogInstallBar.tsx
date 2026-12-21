@@ -9,12 +9,14 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { toast } from "@/lib/toast";
 import { ImportResult } from "../ImportMCPServers/ImportResult";
 import type { MCPConnectorImportResponse } from "../ImportMCPServers/mapper";
-import { type CatalogAccess, catalogInstallRequest, toggled } from "./request";
+import { ADMINS_ONLY, type CatalogAccess, type CatalogGrant, catalogInstallRequest, toggled } from "./request";
 
 interface CatalogInstallBarProps {
   accessToken: string;
   selected: ReadonlySet<string>;
   onSelectedChange: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>;
+  grant: CatalogGrant;
+  onGrantChange: (grant: CatalogGrant) => void;
   isAdding: boolean;
   onAddingChange: (isAdding: boolean) => void;
   availableAccessGroups: string[];
@@ -33,6 +35,8 @@ export const CatalogInstallBar: React.FC<CatalogInstallBarProps> = ({
   accessToken,
   selected,
   onSelectedChange,
+  grant,
+  onGrantChange,
   isAdding,
   onAddingChange,
   availableAccessGroups,
@@ -41,8 +45,7 @@ export const CatalogInstallBar: React.FC<CatalogInstallBarProps> = ({
   onClose,
 }) => {
   const { t } = useTranslation();
-  const [access, setAccess] = useState<CatalogAccess>("admins");
-  const [groups, setGroups] = useState<string[]>([]);
+  const { access, groups } = grant;
   const [result, setResult] = useState<MCPConnectorImportResponse | null>(null);
   const [requestFailed, setRequestFailed] = useState(false);
 
@@ -64,6 +67,7 @@ export const CatalogInstallBar: React.FC<CatalogInstallBarProps> = ({
       setResult(response);
       const settled = [...response.imported, ...response.skipped].map((entry) => entry.name);
       onSelectedChange((current) => toggled(current, settled, false));
+      if (response.errors.length === 0) onGrantChange(ADMINS_ONLY);
     } catch {
       setRequestFailed(true);
       onInstalled();
@@ -95,7 +99,7 @@ export const CatalogInstallBar: React.FC<CatalogInstallBarProps> = ({
           className="flex w-auto flex-wrap gap-4"
           value={access}
           disabled={isAdding}
-          onValueChange={(value) => setAccess(value as CatalogAccess)}
+          onValueChange={(value) => onGrantChange({ ...grant, access: value as CatalogAccess })}
         >
           {ACCESS_CHOICES.map(({ value, labelKey }) => (
             <Label key={value} className="font-normal">
@@ -110,7 +114,7 @@ export const CatalogInstallBar: React.FC<CatalogInstallBarProps> = ({
             options={availableAccessGroups.map((group) => ({ label: group, value: group }))}
             value={groups}
             disabled={isAdding}
-            onValueChange={setGroups}
+            onValueChange={(chosen) => onGrantChange({ ...grant, groups: chosen })}
             placeholder={t("mcpServers.catalogInstall.access.groupsPlaceholder")}
             allowCustomValues
             commitInputOnEnter

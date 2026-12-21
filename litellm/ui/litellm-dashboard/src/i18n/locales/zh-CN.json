@@ -15237,8 +15237,8 @@
         "label": "谁可以使用这些服务器",
         "admins": "仅管理员",
         "everyone": "所有人",
-        "groups": "访问组",
-        "groupsPlaceholder": "选择或输入访问组"
+        "groups": "MCP 访问组",
+        "groupsPlaceholder": "选择或输入 MCP 访问组"
       },
       "add_one": "添加 {{count}} 个服务器",
       "add_other": "添加 {{count}} 个服务器",

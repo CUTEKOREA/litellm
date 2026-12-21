@@ -229,6 +229,11 @@ const MCPServers: React.FC<MCPServerProps> = ({ accessToken, userRole, userID, i
   const [isModalVisible, setModalVisible] = useState(false);
   const [preset, setPreset] = useQueryState("preset", parseAsString);
   const [isDiscoveryVisible, setDiscoveryVisible] = useState(false);
+  const [discoveryVisit, setDiscoveryVisit] = useState(0);
+  const startDiscovery = () => {
+    setDiscoveryVisit((visit) => visit + 1);
+    setDiscoveryVisible(true);
+  };
   const closeDiscovery = () => {
     setDiscoveryVisible(false);
     void setPreset(null);
@@ -445,7 +450,7 @@ const MCPServers: React.FC<MCPServerProps> = ({ accessToken, userRole, userID, i
               <Button
                 className="shrink-0"
                 disabled={writeDenied}
-                onClick={() => (controlPlane ? setModalVisible(true) : setDiscoveryVisible(true))}
+                onClick={() => (controlPlane ? setModalVisible(true) : startDiscovery())}
               >
                 {t("mcpServers.servers.header.addServer")}
               </Button>
@@ -477,6 +482,7 @@ const MCPServers: React.FC<MCPServerProps> = ({ accessToken, userRole, userID, i
     if (controlPlane || !isAdmin) return null;
     return (
       <MCPDiscovery
+        key={discoveryVisit}
         isVisible={isDiscoveryVisible || preset !== null}
         initialQuery={preset ?? ""}
         onClose={closeDiscovery}

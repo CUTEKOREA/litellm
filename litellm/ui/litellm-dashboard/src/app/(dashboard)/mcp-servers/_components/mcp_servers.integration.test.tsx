@@ -483,4 +483,20 @@ describe("MCPServers catalog install", () => {
     await userEvent.click(screen.getByRole("button", { name: "Add 1 server" }));
     expect(await screen.findByText("Bravo")).toBeInTheDocument();
   });
+
+  it("keeps the choices on the way back from a form, and starts over on a new add", async () => {
+    renderPage("");
+    await userEvent.click(await screen.findByRole("button", { name: /Add New MCP Server/ }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Notion" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Everyone" }));
+    await userEvent.click(screen.getByRole("button", { name: "+ Custom Server" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Back to catalog" }));
+    expect(await screen.findByRole("checkbox", { name: "Notion" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Everyone" })).toBeChecked();
+
+    await userEvent.click(screen.getByRole("button", { name: "+ Custom Server" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Add New MCP Server/ }));
+    expect(await screen.findByRole("checkbox", { name: "Notion" })).not.toBeChecked();
+  });
 });
