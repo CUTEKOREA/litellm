@@ -2,7 +2,7 @@
 
 import re
 from base64 import b64encode
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from itertools import chain
 from typing import Final
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
@@ -29,7 +29,7 @@ _SHARED_AUTH: Final = frozenset(
     }
 )
 _MIN_SECRET_LENGTH: Final = 4
-_URL: Final = re.compile(r"https?://[^\s\"'<>\\]+", re.IGNORECASE)
+_URL: Final = re.compile(r"(?:https?|wss?)://[^\s\"'<>\\]+", re.IGNORECASE)
 
 DISCOVERY: Final = frozenset(
     {
@@ -89,6 +89,7 @@ _SECRETS: Final = (
     "static_headers",
     "env",
     "args",
+    "command",
     "authentication_token",
     "client_secret",
     "client_private_key",
@@ -97,7 +98,10 @@ _SECRETS: Final = (
     "aws_secret_access_key",
     "aws_session_token",
 )
-NEVER: Final = frozenset({"credentials", "command", "args", "env", "pinned_tools", "oauth_identity_binding"})
+_ALWAYS_HIDDEN: Final = frozenset({"credentials", "command", "args", "env", "pinned_tools", "oauth_identity_binding"})
+# Catalog adds this admin-only response field independently of roles.
+_CATALOG_ADMIN_ONLY: Final = frozenset({"needs_oauth_client"}).intersection(LiteLLM_MCPServerTable.model_fields)
+NEVER: Final = _ALWAYS_HIDDEN | _CATALOG_ADMIN_ONLY
 _REVIEWED_IN_FULL: Final = frozenset({"url", "spec_path"})
 _SHOWN_INFO: Final = frozenset(
     {
@@ -142,14 +146,17 @@ def _config_value(server: LiteLLM_MCPServerTable, name: str) -> object:
     return getattr(server, name)
 
 
+def info_for_role(server: LiteLLM_MCPServerTable | MCPServer) -> Mapping[str, object]:
+    return {key: value for key, value in (server.mcp_info or {}).items() if key in _SHOWN_INFO}
+
+
 def server_for_role(server: LiteLLM_MCPServerTable, held: frozenset[Permission]) -> LiteLLM_MCPServerTable:
     config: Final = CONFIG if Permission.MCP_SERVER_CONFIG_READ in held else frozenset[str]()
-    info: Final = {key: value for key, value in (server.mcp_info or {}).items() if key in _SHOWN_INFO}
     return LiteLLM_MCPServerTable.model_validate(
         {
             **{name: getattr(server, name) for name in DISCOVERY},
             **{name: _config_value(server, name) for name in config},
-            "mcp_info": info,
+            "mcp_info": info_for_role(server),
             "health_check_error": hide_upstream_details(server.health_check_error, server),
         }
     )
@@ -188,7 +195,7 @@ def _address_secrets(address: object) -> Iterator[str]:
     except ValueError:
         return
     login: Final = (parts.username or "", parts.password or "")
-    written: Final = (*login, ":".join(login), parts.query, *parts.path.split("/"))
+    written: Final = (parts.hostname or "", *login, ":".join(login), parts.query, *parts.path.split("/"))
     yield from chain(written, map(unquote, written), (value for _, value in parse_qsl(parts.query)))
 
 
@@ -218,6 +225,7 @@ def shared_credential_version(server: MCPServer) -> str | None:
         and not server.uses_auth_profile
         and not server.is_byok
         and not server.extra_headers
+        and not server.forward_client_meta
         and all(variable.get("scope") != MCPEnvVarScope.user.value for variable in server.env_vars or ())
     )
     return server.updated_at.isoformat() if shared and server.updated_at else None
