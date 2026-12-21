@@ -132,14 +132,14 @@ def _build_json_field_or_condition(json_key: str, value: str) -> dict[str, objec
     }
 
 
-def _build_search_condition(search: str) -> dict[str, object]:
+def _build_search_condition(search: str, *, include_api_key: bool = True) -> dict[str, object]:
     """Match a row whose id, changed_by, object_id, or changed_by_api_key equals the search value."""
     return {
         "OR": (
             {"id": search},
             {"changed_by": search},
             {"object_id": search},
-            {"changed_by_api_key": search},
+            *(({"changed_by_api_key": search},) if include_api_key else ()),
         )
     }
 
@@ -209,6 +209,9 @@ async def get_audit_logs(
             detail={"message": CommonProxyErrors.db_not_connected_error.value},
         )
 
+    if isinstance(scope, _RowsOfTables) and (changed_by_api_key or sort_by == "changed_by_api_key"):
+        raise HTTPException(status_code=403, detail={"error": "Only proxy admins can filter or sort by API key."})
+
     date_filter: Final[dict[str, str]] = {
         **({"gte": start_date} if start_date else {}),
         **({"lte": end_date} if end_date else {}),
@@ -223,7 +226,7 @@ async def get_audit_logs(
 
     and_conditions: Final[tuple[dict[str, object], ...]] = (
         *json_field_conditions,
-        *((_build_search_condition(search),) if search else ()),
+        *((_build_search_condition(search, include_api_key=isinstance(scope, _AllRows)),) if search else ()),
         # bounded-ok: _MCP_TABLES, two names
         *(({"table_name": {"in": scope.tables}},) if isinstance(scope, _RowsOfTables) else ()),
     )
