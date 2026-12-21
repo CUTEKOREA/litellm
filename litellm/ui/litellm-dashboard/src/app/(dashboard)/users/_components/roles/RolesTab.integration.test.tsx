@@ -70,6 +70,19 @@ describe("RolesTab", () => {
     expect(screen.queryByRole("button", { name: "Delete MCP Viewer" })).not.toBeInTheDocument();
   });
 
+  it("keeps a pending save visible until it completes", async () => {
+    const pending = Promise.withResolvers<Response>();
+    answerWrite.mockReturnValueOnce(pending.promise);
+    renderWithProviders(<RolesTab />);
+    await openEditor();
+    await save();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    pending.resolve(problem(409, "role-changed", "Reload this version."));
+    expect(await screen.findByText("Reload this version.")).toBeInTheDocument();
+  });
+
   it("creates a role from the chosen permissions and marks the trusted one", async () => {
     renderWithProviders(<RolesTab />);
     await userEvent.click(await screen.findByRole("button", { name: "Create role" }));

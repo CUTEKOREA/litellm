@@ -29,7 +29,7 @@ export function MCPManagementTabPanels({
       <TabsContent value="toolsets" keepMounted>
         <MCPToolsetsTab
           accessToken={accessToken}
-          canWrite={access.canWriteToolsets}
+          canWrite={access.canWriteToolsets && !isViewOnly}
           managesServers={access.canReadServers}
         />
       </TabsContent>

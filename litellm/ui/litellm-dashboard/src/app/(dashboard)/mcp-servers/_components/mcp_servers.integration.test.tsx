@@ -443,7 +443,7 @@ describe("MCPServers URL state", () => {
 });
 
 describe("MCPServers for a person with roles", () => {
-  const signedInWith = (answer: () => Response) =>
+  const signedInWith = (answer: () => Response | Promise<Response>) =>
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = input instanceof Request ? input.url : String(input);
       return url.includes("/users/me/permissions") ? answer() : Response.json({});
@@ -463,6 +463,15 @@ describe("MCPServers for a person with roles", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("waits for permissions before allowing server submission", async () => {
+    const permissions = Promise.withResolvers<Response>();
+    signedInWith(() => permissions.promise);
+    await open();
+    expect(screen.getByRole("button", { name: /Submit MCP Server/ })).toBeDisabled();
+    permissions.resolve(Response.json({ permissions: ["mcp.server.create"] }));
+    expect(await screen.findByRole("button", { name: /Add New MCP Server/ })).toBeEnabled();
   });
 
   it("offers no added tab or settings without a role", async () => {

@@ -1,5 +1,6 @@
 import type { MCPServer } from "@/components/mcp_tools/types";
 
+import { groupOfField, groupOfInfo, EVERY_GROUP, type EditGroup } from "./mcpAccess";
 import type { EditServerPayload as Payload } from "./editServerPayload";
 
 export type SavedEdit = { form: Payload; server: MCPServer; source: MCPServer; expected: MCPServer };
@@ -46,28 +47,38 @@ const pick = (source: Readonly<Record<string, unknown>>, keys: readonly string[]
 
 // The admin update replaces the whole object. Keep unedited keys from the most recent row.
 type Refresh = { opened: Partial<MCPServer> | Payload; latest: Partial<MCPServer> };
-const infoChanges = (next: Payload, saved: Payload, refresh?: Refresh) => {
+const infoChanges = (next: Payload, saved: Payload, editable: ReadonlySet<EditGroup>, refresh?: Refresh) => {
   // Without the flag, the server reads an empty allowlist as "every tool".
   const flag = changedKeys(next, saved).includes("allowed_tools") ? ["tool_allowlist_enforced"] : [];
   const changed = [...new Set([...changedKeys({ ...next.mcp_info }, { ...saved.mcp_info }), ...flag])];
-  if (changed.length === 0) return {};
+  const allowed = changed.filter((key) => editable.has(groupOfInfo(key)));
+  if (allowed.length === 0) return {};
   const latest = refresh ? refresh.latest.mcp_info : next.mcp_info;
   const newer = refresh ? changedKeys({ ...latest }, { ...refresh.opened.mcp_info }) : [];
-  if (newer.some((key) => changed.includes(key))) return null;
+  if (newer.some((key) => allowed.includes(key))) return null;
   const info: Readonly<Record<string, unknown>> = { ...next.mcp_info };
-  return { mcp_info: { ...(latest ?? { server_name: next.mcp_info.server_name }), ...pick(info, changed) } };
+  if (!editable.has("proxy_admin")) {
+    return { mcp_info: Object.fromEntries(allowed.map((key) => [key, info[key] ?? null])) };
+  }
+  return { mcp_info: { ...(latest ?? { server_name: next.mcp_info.server_name }), ...pick(info, allowed) } };
 };
 
 export const changesToSend = (
   next: Payload,
   saved: Payload,
   refresh?: Refresh,
+  editable: ReadonlySet<EditGroup> = EVERY_GROUP,
 ): EditServerChanges | "conflict" | null => {
-  const changed = changedKeys(next, saved).filter((key) => key !== "mcp_info");
-  const companions = SENT_TOGETHER.filter(([field]) => changed.includes(field)).flatMap(([, others]) => others);
-  const cleared = changed.includes("transport") ? CLEARED_BY_TRANSPORT : [];
+  const changed = changedKeys(next, saved).filter((key) => key !== "mcp_info" && editable.has(groupOfField(key)));
+  const companions = SENT_TOGETHER.filter(([field]) => changed.includes(field))
+    .flatMap(([, others]) => others)
+    .filter(
+      (key) =>
+        editable.has("proxy_admin") || (key !== "url" && key !== "credentials" && editable.has(groupOfField(key))),
+    );
+  const cleared = editable.has("proxy_admin") && changed.includes("transport") ? CLEARED_BY_TRANSPORT : [];
   const keys = [...new Set([...changed, ...companions, ...cleared])];
-  const info = infoChanges(next, saved, refresh);
+  const info = infoChanges(next, saved, editable, refresh);
   const newer = refresh ? changedKeys({ ...refresh.latest }, { ...refresh.opened }) : [];
   if (info === null || newer.some((key) => keys.includes(key))) return "conflict";
   const fields = { ...pick(next, keys), ...info };
