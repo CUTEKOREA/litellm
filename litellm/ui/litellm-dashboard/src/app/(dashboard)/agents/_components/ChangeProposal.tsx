@@ -14,7 +14,11 @@ function useTarget(team: string, earlier?: ChangeDetail) {
   const [known, setKnown] = useState({ team, agent: found });
   if (found && (found !== known.agent || team !== known.team)) setKnown({ team, agent: found });
   const selected = found ?? (known.team === team && known.agent?.agent_id === target ? known.agent : undefined);
-  return { list, agents, target, setTarget, selected, unlisted: Boolean(target && !found) };
+  const unlisted = Boolean(target && !found);
+  const lookupFailed = list.isError || (unlisted && list.isFetched);
+  const showRetry = team && !selected && lookupFailed;
+  const canReload = team && !target && !list.isError;
+  return { list, agents, target, setTarget, selected, unlisted, showRetry, canReload };
 }
 
 export function ChangeProposal(props: ProposalProps & { userId: string }) {
@@ -26,13 +30,11 @@ export function ChangeProposal(props: ProposalProps & { userId: string }) {
     (row) => !row.blocked && row.members_with_roles?.some((m) => m.user_id === userId),
   );
   const activeTeam = available?.some((row) => row.team_id === team) ? team : "";
-  const { list, agents, target, setTarget, selected, unlisted } = useTarget(activeTeam, earlier);
+  const { list, agents, target, setTarget, selected, unlisted, showRetry, canReload } = useTarget(activeTeam, earlier);
   const reload = () => void list.refetch();
   const [drafts, setDrafts] = useState(new Map<string, CachedDraft>());
   const draftKey = target ? JSON.stringify([activeTeam, target]) : "";
   const missing = Boolean(target && !selected);
-  const showRetry = activeTeam && !selected && (list.isError || (unlisted && list.isFetched));
-  const canReload = activeTeam && !target && !list.isError;
   if (teams.isError && !teams.data) {
     return (
       <div role="alert">

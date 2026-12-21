@@ -60,16 +60,21 @@ function nextStep(action: ReturnType<typeof useChangeAction>, onReload: () => vo
   return { label: "reload", run } as const;
 }
 
+function editorDraft({ cached, agent, earlier }: EditorProps) {
+  const base = cached?.base ?? agent;
+  const draft = cached?.draft ?? proposalDraft(base, earlier);
+  const cardAllowed = !base || Object.keys(base.agent_card_params).length > 0;
+  return { base, draft, cardAllowed };
+}
+
 export function ProposalEditor(props: EditorProps) {
   const { agent, earlier, team, listFailed, onBusy, onSuccess, onReload } = props;
   const { t } = useTranslation("translation", { keyPrefix: "agents.changes" });
-  const base = props.cached?.base ?? agent;
-  const draft = props.cached?.draft ?? proposalDraft(base, earlier);
+  const { base, draft, cardAllowed } = editorDraft(props);
   const [accepted, setAccepted] = useState<number>();
   const action = useChangeAction(onSuccess);
   const moved = hasMoved(agent, base, earlier);
   const behind = Boolean(agent && listFailed);
-  const cardAllowed = !base || Object.keys(base.agent_card_params).length > 0;
   const result = buildProposal(draft, team, base, earlier);
   const reviewed = !moved || accepted === agent?.version;
   const canSend = team && reviewed && !behind;
