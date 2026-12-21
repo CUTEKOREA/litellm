@@ -25,9 +25,14 @@ const fetchRoles = async (): Promise<RoleList> => {
 
 export const useRoles = () => useQuery({ queryKey: roleKeys.lists(), queryFn: fetchRoles });
 
+const assignmentUserId = (id: string) => {
+  if (!id || id === "." || id === "..") throw new Error("Cannot manage role assignments for this user ID.");
+  return id;
+};
+
 const fetchUserRoles = async (userId: string): Promise<readonly AssignedRole[]> => {
   const { data } = await backgroundFetchClient.GET("/management/v1/users/{user_id}/roles", {
-    params: { path: { user_id: userId } },
+    params: { path: { user_id: assignmentUserId(userId) } },
   });
   return data?.roles ?? [];
 };
@@ -37,13 +42,13 @@ export const useUserRoles = (userId: string) =>
 
 const assignRole = async ({ userId, roleId }: UserRoleVariables): Promise<void> => {
   await fetchClient.PUT("/management/v1/users/{user_id}/roles/{role_id}", {
-    params: { path: { user_id: userId, role_id: roleId } },
+    params: { path: { user_id: assignmentUserId(userId), role_id: roleId } },
   });
 };
 
 const unassignRole = async ({ userId, roleId }: UserRoleVariables): Promise<void> => {
   await fetchClient.DELETE("/management/v1/users/{user_id}/roles/{role_id}", {
-    params: { path: { user_id: userId, role_id: roleId } },
+    params: { path: { user_id: assignmentUserId(userId), role_id: roleId } },
   });
 };
 
