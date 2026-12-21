@@ -27,7 +27,7 @@ WHERE call_type = 'call_mcp_tool'
   AND "startTime" >= ($1{_UTC}) AND "startTime" <= ($2{_UTC})
   AND ($3::text IS NULL OR "user" = $3::text)
   AND ($4::text IS NULL OR team_id = $4::text)
-  AND ($5::text IS NULL OR $5::text IN ({_CALL}->>'mcp_server_id', {_CALL}->>'mcp_server_name'))
+  AND ($5::text IS NULL OR {_CALL}->>'mcp_server_id' = $5::text OR {_CALL}->>'mcp_server_name' = $5::text)
   AND ($6::text IS NULL OR {_CALL}->>'name' = $6::text)
   AND ($7::text IS NULL OR COALESCE(status, 'success') = $7::text)
   AND ($8::text IS NULL OR ("startTime", request_id) < ($8{_UTC}, $9::text))
