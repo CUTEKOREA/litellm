@@ -15,6 +15,7 @@ import { MCPToolsViewer } from ".";
 import { useControlPlane } from "@/contexts/ControlPlaneContext";
 import { ControlPlaneActionTooltip } from "@/components/ControlPlaneShared";
 import MCPServerEdit, { EDIT_OAUTH_UI_STATE_KEY } from "./mcp_server_edit";
+import { changedKeys } from "./editServerChanges";
 import { MCPServerUserCredentialsPanel } from "./MCPServerUserCredentialsPanel";
 import { getSecureItem } from "@/utils/secureStorage";
 import { isProxyAdminRole, isProxyAdminTierRole } from "@/utils/roles";
@@ -54,13 +55,17 @@ function isReturningFromEditOAuth(isProxyAdmin: boolean, serverId: string): bool
   }
 }
 
-function savedListRow(current: MCPServer, saved: MCPServer, submitted?: MCPServer): MCPServer {
+const listAnnotations = new Set(["teams", "status", "last_health_check", "health_check_error", "has_user_credential"]);
+
+function savedListRow(current: MCPServer, saved: MCPServer, submitted: MCPServer): MCPServer {
   if (current.server_id !== saved.server_id) return current;
   const savedTime = Date.parse(saved.updated_at);
   const currentTime = Date.parse(current.updated_at);
   if (savedTime < currentTime) return current;
-  // Legacy rows can lack a timestamp. Only replace a different snapshot when the save is provably newer.
-  if (current !== submitted && !(savedTime > currentTime)) return current;
+  if (current !== submitted && !(savedTime > currentTime)) {
+    const refreshed = changedKeys({ ...current }, { ...submitted });
+    if (refreshed.some((key) => !listAnnotations.has(key))) return current;
+  }
   const keptByok = current.is_byok && saved.is_byok;
   return {
     ...saved,
@@ -106,7 +111,7 @@ export const MCPServerView: React.FC<MCPServerViewProps> = ({
   const sameSession = captureProxySession();
   const handleSuccess = (updated: MCPServer) => {
     if (sameSession() && updated.server_id === mcpServer.server_id) {
-      const submitted = existingServers?.find((server) => server.server_id === updated.server_id);
+      const submitted = existingServers?.find((server) => server.server_id === updated.server_id) ?? mcpServer;
       queryClient.setQueryData<MCPServer[]>(mcpServersKeys.list(), (servers) =>
         servers?.map((server) => savedListRow(server, updated, submitted)),
       );
