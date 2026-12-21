@@ -636,6 +636,17 @@ export function MCPSubmissionsTab({ accessToken, userID, access }: MCPSubmission
 
   const showEmptyState = !isLoading && !error && filtered.length === 0;
 
+  function confirmDecision(server: MCPServer, action: "approve" | "reject") {
+    const decision = {
+      serverId: server.server_id,
+      updatedAt: access.isAdmin ? undefined : server.updated_at,
+      serverName: server.alias ?? server.server_name ?? server.server_id,
+      action,
+      ...(action === "reject" && { isCurrentlyActive: server.approval_status === "active" }),
+    };
+    setConfirmAction(decision);
+  }
+
   async function handleApprove(serverId: string, serverName: string) {
     if (!accessToken) return;
     try {
@@ -730,24 +741,8 @@ export function MCPSubmissionsTab({ accessToken, userID, access }: MCPSubmission
               server={server}
               requiredFields={requiredFields}
               canDecide={canDecideSubmission(server, access, userID)}
-              onApprove={() =>
-                setConfirmAction({
-                  serverId: server.server_id,
-                  updatedAt: access.isAdmin ? undefined : server.updated_at,
-                  serverName: server.alias ?? server.server_name ?? server.server_id,
-                  action: "approve",
-                })
-              }
-              onReject={() => {
-                const rejectAction: NonNullable<typeof confirmAction> = {
-                  serverId: server.server_id,
-                  updatedAt: access.isAdmin ? undefined : server.updated_at,
-                  serverName: server.alias ?? server.server_name ?? server.server_id,
-                  action: "reject",
-                  isCurrentlyActive: server.approval_status === "active",
-                };
-                setConfirmAction(rejectAction);
-              }}
+              onApprove={() => confirmDecision(server, "approve")}
+              onReject={() => confirmDecision(server, "reject")}
             />
           ))}
       </div>
