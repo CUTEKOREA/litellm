@@ -24,7 +24,6 @@ export const orToolsFromRole = async (
     });
     return { tools: data?.tools ?? [], error: null, message: null };
   } catch (error) {
-    if (!granted.error) return granted;
     const status = error instanceof ApiError ? error.status : undefined;
     return { tools: [], error: "unexpected_error", message: error instanceof Error ? error.message : "", status };
   }

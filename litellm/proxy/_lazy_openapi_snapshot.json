@@ -50192,6 +50192,25 @@
                 "title": "Server Id",
                 "type": "string"
               }
+            },
+            {
+              "description": "Delegated reviewers must send updated_at from the submission they saw.",
+              "in": "query",
+              "name": "expected_updated_at",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Delegated reviewers must send updated_at from the submission they saw.",
+                "title": "Expected Updated At"
+              }
             }
           ],
           "responses": {
@@ -50513,6 +50532,25 @@
               "schema": {
                 "title": "Server Id",
                 "type": "string"
+              }
+            },
+            {
+              "description": "Delegated reviewers must send updated_at from the submission they saw.",
+              "in": "query",
+              "name": "expected_updated_at",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Delegated reviewers must send updated_at from the submission they saw.",
+                "title": "Expected Updated At"
               }
             }
           ],
