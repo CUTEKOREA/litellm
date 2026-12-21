@@ -88,8 +88,11 @@ export const RoleEditor = ({ options, onClose }: RoleEditorProps) => {
   });
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+    <Dialog open onOpenChange={(open) => !open && !save.isPending && onClose()}>
+      <DialogContent
+        showCloseButton={!save.isPending}
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl"
+      >
         <DialogHeader>
           <DialogTitle>{t("users.roles.editor.createTitle")}</DialogTitle>
         </DialogHeader>
@@ -125,7 +128,7 @@ export const RoleEditor = ({ options, onClose }: RoleEditorProps) => {
             </FormField>
           </FieldGroup>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={onClose} disabled={save.isPending}>
               {t("users.roles.editor.cancel")}
             </Button>
             <Button type="submit" disabled={save.isPending} aria-busy={save.isPending}>

@@ -58,6 +58,24 @@ describe("RolesTab", () => {
     expect(screen.queryByRole("button", { name: "Delete MCP Viewer" })).not.toBeInTheDocument();
   });
 
+  it("keeps a pending save visible until it completes", async () => {
+    const pending = Promise.withResolvers<Response>();
+    answerWrite.mockReturnValueOnce(pending.promise);
+    renderWithProviders(<RolesTab />);
+    await userEvent.click(await screen.findByRole("button", { name: "Create role" }));
+    const picker = await screen.findByRole("group", { name: "Permissions" });
+    expect(within(picker).getAllByText("Trusted")).toHaveLength(1);
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: " Connectors " } });
+    await userEvent.click(within(picker).getByRole("checkbox", { name: "mcp.server.connection.update" }));
+    await save();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    pending.resolve(Response.json(CUSTOM));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
   it("creates a role from the chosen permissions and marks the trusted one", async () => {
     renderWithProviders(<RolesTab />);
     await userEvent.click(await screen.findByRole("button", { name: "Create role" }));
