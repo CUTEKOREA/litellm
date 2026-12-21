@@ -90,12 +90,16 @@ export const VendorClientDialog: React.FC<VendorClientDialogProps> = ({
       presetsIn(loaded).find((preset) => urlKey(preset.url) === urlKey(server.url))?.oauth_client?.scopes;
     const client = { client_id: clientId, client_secret: clientSecret };
     const signIn = needsTenant ? { endpoints: microsoftEndpoints(tenantId), scopesFor } : null;
-    const unsaved = await saveVendorClient(accessToken, attempted, client, signIn);
+    const { unsaved, saved } = await saveVendorClient(accessToken, attempted, client, signIn);
     setFailed(unsaved);
     if (unsaved.length < attempted.length) setIsPartlySaved(true);
     await onSaved();
     setIsSaving(false);
     if (unsaved.length > 0) return;
+    if (!saved) {
+      if (!createdApp) onClose();
+      return;
+    }
     toast.success(t("mcpServers.vendorClient.saved", { vendor: vendorName }));
     onFinished(clientId.trim());
   };

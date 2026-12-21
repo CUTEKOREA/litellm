@@ -25,13 +25,13 @@ const signInScopes = (server: MCPServer, signIn: VendorSignIn) => {
   return scopes && { scopes: [...new Set([...scopes, REFRESH_SCOPE])] };
 };
 
-/** Reads the list again first, so a client someone else saved meanwhile is kept. Returns the servers still without one. */
+/** Reads the list again first, so a client someone else saved meanwhile is kept. */
 export const saveVendorClient = async (
   accessToken: string,
   servers: MCPServer[],
   client: VendorClient,
   signIn: VendorSignIn | null = null,
-): Promise<MCPServer[]> => {
+): Promise<{ unsaved: MCPServer[]; saved: boolean }> => {
   const credentials = { client_id: client.client_id.trim(), client_secret: client.client_secret.trim() };
   const requestFor = (server: MCPServer) => ({
     server_id: server.server_id,
@@ -46,10 +46,13 @@ export const saveVendorClient = async (
       (server) => server.needs_oauth_client && vendorById.get(server.server_id) === server.needs_oauth_client,
     );
   } catch {
-    return servers;
+    return { unsaved: servers, saved: false };
   }
   const outcomes = await Promise.allSettled(missing.map((server) => updateMCPServer(accessToken, requestFor(server))));
-  return missing.filter((_, index) => outcomes[index].status === "rejected");
+  return {
+    unsaved: missing.filter((_, index) => outcomes[index].status === "rejected"),
+    saved: outcomes.some((outcome) => outcome.status === "fulfilled"),
+  };
 };
 
 export const serversMissingClient = (servers: MCPServer[], vendor: string): MCPServer[] =>

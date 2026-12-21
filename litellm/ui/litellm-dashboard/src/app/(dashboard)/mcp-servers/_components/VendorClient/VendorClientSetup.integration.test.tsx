@@ -162,6 +162,7 @@ describe("VendorClientSetup", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(vi.mocked(updateMCPServer).mock.calls.map(([, body]) => body.server_id)).toEqual(["id-drive"]);
+    expect(toast.success).toHaveBeenCalledOnce();
   });
 
   it("finishes on retry when the client was saved but the reply was lost", async () => {
@@ -287,11 +288,28 @@ describe("VendorClientSetup", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
-  it("says so and lets go of the new app when no GitHub server needs a client any more", async () => {
+  const renderReturnedApp = (listed = servers) => {
     setSecureItem("litellm-github-app-state", "mine");
     const reply = { client_id: "Iv1.abc", client_secret: "<SECRET>", html_url: "https://github.com/apps/x" };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(reply), { status: 201 })));
-    renderSetup(null, "?code=once&state=mine", [server("notion", { needs_oauth_client: null })]);
+    return renderSetup(null, "?code=once&state=mine", listed);
+  };
+
+  it("keeps the new app open without reporting success when another admin updated the last server", async () => {
+    vi.mocked(fetchMCPServers).mockResolvedValue([server("github", { needs_oauth_client: null })]);
+    const { onSaved, onClose } = renderReturnedApp();
+    await userEvent.click(await screen.findByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    expect(updateMCPServer).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Client ID")).toHaveValue("Iv1.abc");
+    expect(screen.queryByRole("link", { name: "Install on GitHub" })).not.toBeInTheDocument();
+  });
+
+  it("says so and lets go of the new app when no GitHub server needs a client any more", async () => {
+    renderReturnedApp([server("notion", { needs_oauth_client: null })]);
     expect(await screen.findByText(/No GitHub server is missing a client ID any more/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 
