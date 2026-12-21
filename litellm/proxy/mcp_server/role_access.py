@@ -1,5 +1,3 @@
-"""Check an MCP server write against its caller's roles. A proxy admin passes without a role read."""
-
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Final
 

@@ -885,7 +885,8 @@ if MCP_AVAILABLE:
         registered: MCPServer, request: Request, user_api_key_dict: UserAPIKeyAuth, include_disabled_tools: bool
     ) -> Sequence[object]:
         """The tools a server serves, whatever the caller's own grants, for someone who manages servers."""
-        from litellm.proxy.mcp_server.role_view import hide_upstream_details
+        from litellm.proxy.mcp_server.artifact_tools import BuiltinArtifactsServer
+        from litellm.proxy.mcp_server.role_view import hide_upstream_details, info_for_role
         from litellm.proxy.proxy_server import proxy_logging_obj
 
         server: Final = await resolve_usable_server(registered, user_api_key_dict)
@@ -898,7 +899,7 @@ if MCP_AVAILABLE:
                     server,
                     _get_server_auth_header(server, mcp_server_auth_headers, mcp_auth_header),
                     raw_headers,
-                    user_api_key_dict,
+                    None if isinstance(server, BuiltinArtifactsServer) else user_api_key_dict,
                     await _get_user_oauth_extra_headers(server, user_api_key_dict)
                     or _checked_caller_headers(server, caller_oauth2_headers, raw_headers, user_api_key_dict),
                     IPAddressUtils.get_mcp_client_ip(request),
@@ -906,6 +907,8 @@ if MCP_AVAILABLE:
                     record_listing=False,
                     use_tool_list_cache=False,
                 )
+        except MCPUpstreamAuthError as e:
+            raise _relay_upstream_auth_http_exception(e, request) from e
         except Exception as e:
             verbose_logger.exception("Could not list tools of MCP server %s for management", server.server_id)
             reason: Final = hide_upstream_details(str(e), server)
@@ -914,7 +917,12 @@ if MCP_AVAILABLE:
                 detail={"error": f"The MCP server did not list its tools: {reason}"},
             ) from e
         shown: Final = tools if include_disabled_tools else filter_tools_by_allowed_tools(tools, server)
-        return _create_tool_response_objects(shown, server)
+        visible: Final = (
+            server
+            if user_api_key_dict.user_role == LitellmUserRoles.PROXY_ADMIN
+            else server.model_copy(update={"mcp_info": info_for_role(server)})
+        )
+        return _create_tool_response_objects(shown, visible)
 
     async def fetch_pinnable_tool_catalog(
         server: MCPServer, request: Request, user_api_key_dict: UserAPIKeyAuth
