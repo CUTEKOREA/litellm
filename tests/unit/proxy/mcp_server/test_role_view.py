@@ -105,6 +105,8 @@ def test_an_address_is_shown_as_its_host(address: str | None, shown: str | None)
     "said",
     [
         "connect to https://user:zq-secret-value@mcp.example.com failed",
+        "connect to wss://other.example.com/path failed",
+        "failed to resolve mcp.example.com on port 8443",
         "key zq-secret-value was refused",
         "key zq%2Fsecret%2Fvalue was refused",
         "header 'Bearer zq-token' was refused: zq-token",
@@ -152,6 +154,7 @@ def test_an_error_text_keeps_the_rest_of_its_words() -> None:
         {"static_headers": {"X-Token": "zq-secret-value"}},
         {"env": {"TOKEN": "zq-secret-value"}},
         {"args": ["--token", "zq-secret-value"]},
+        {"command": "zq-secret-value"},
         {"env_vars": [{"name": "TOKEN", "value": "zq-secret-value", "scope": "global"}]},
     ],
     ids=str,

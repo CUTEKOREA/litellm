@@ -8,21 +8,18 @@ from typing import Annotated, Final, Literal, Protocol
 from fastapi import HTTPException, status
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
-from litellm.proxy.spend_tracking.session_page import MCP_CALL_TYPES_SQL
-
 _LONGEST_RANGE: Final = timedelta(days=31)
 _CALL: Final = "metadata->'mcp_tool_call_metadata'"
 _ERROR: Final = "metadata->'error_information'"
 _UTC: Final = "::timestamptz AT TIME ZONE 'UTC'"
 # Unused filters are null, so the statement never changes shape.
-# bounded-ok: MCP_CALL_TYPES_SQL, two names
 _PAGE: Final = f"""
 SELECT request_id, "startTime" AS started_at, "endTime" AS ended_at, call_type, "user" AS user_id, team_id,
        COALESCE(status, 'success') AS status,
        {_CALL}->>'name' AS tool, {_CALL}->>'mcp_server_name' AS server_name, {_CALL}->>'mcp_server_id' AS server_id,
        {_ERROR}->>'error_code' AS error_code
 FROM "LiteLLM_SpendLogs"
-WHERE call_type IN {MCP_CALL_TYPES_SQL}
+WHERE call_type = 'call_mcp_tool'
   AND "startTime" >= ($1{_UTC}) AND "startTime" <= ($2{_UTC})
   AND ($3::text IS NULL OR "user" = $3::text)
   AND ($4::text IS NULL OR team_id = $4::text)

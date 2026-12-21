@@ -1,3 +1,5 @@
+from collections.abc import Iterable
+from itertools import chain
 from typing import Final
 
 import pytest
@@ -38,11 +40,12 @@ def test_every_permission_is_described() -> None:
 def _mounted() -> set[str]:
     from litellm.proxy.proxy_server import app
 
-    return {
-        f"{method} {path}"
-        for path, operations in app.openapi()["paths"].items()
-        for method in map(str.upper, operations)
-    } | {f"{method} {route.path}" for route in app.routes for method in getattr(route, "methods", None) or ()}
+    def routes(path: str, methods: Iterable[str]) -> set[str]:
+        return {f"{method.upper()} {path}" for method in methods}
+
+    schema: Final = (routes(path, operations) for path, operations in app.openapi()["paths"].items())
+    mounted: Final = (routes(route.path, getattr(route, "methods", None) or ()) for route in app.routes)
+    return set(chain.from_iterable(chain(schema, mounted)))
 
 
 def test_each_route_opens_to_exactly_these_permissions_and_no_other_route_opens() -> None:
