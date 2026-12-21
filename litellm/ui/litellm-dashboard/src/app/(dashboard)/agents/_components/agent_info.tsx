@@ -49,6 +49,7 @@ import AgentCostView from "./agent_cost_view";
 import { detectAgentType, parseDynamicAgentForForm } from "./agent_type_utils";
 import AgentCardDiscovery, { DiscoveredAgentCardSelection } from "./agent_card_discovery";
 import { buildDiscoveryRequest } from "./agent_discovery_utils";
+import { useAgentWrite } from "./changeRequests";
 import { mapAgentEdit } from "./mapper";
 import { useAgentFormSchema } from "./schema";
 import { useResetDetailState } from "@/hooks/useUrlTab";
@@ -94,7 +95,6 @@ const AgentInfoView: React.FC<AgentInfoViewProps> = ({ agentId, onClose, accessT
   const [isLoading, setIsLoading] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
   const [activeTab, setActiveTab] = useState("overview");
-  const [isSaving, setIsSaving] = useState(false);
   const { schema, registerRules } = useAgentFormSchema();
   const form = useZodForm(schema, { defaultValues: {} });
   const panels = useCollapsiblePanels([AGENT_FORM_CONFIG.basic.key]);
@@ -228,10 +228,9 @@ const AgentInfoView: React.FC<AgentInfoViewProps> = ({ agentId, onClose, accessT
 
   const usesDynamicFields = detectedAgentType !== "a2a" && selectedAgentTypeInfo !== undefined;
 
-  const handleUpdate = async (submitted: AgentFormValues) => {
+  const { busy: isSaving, run: handleUpdate } = useAgentWrite(agentId, async (submitted: AgentFormValues) => {
     if (!accessToken || !agent) return;
 
-    setIsSaving(true);
     try {
       const editOptions = {
         dynamicInfo: usesDynamicFields ? selectedAgentTypeInfo : undefined,
@@ -251,10 +250,8 @@ const AgentInfoView: React.FC<AgentInfoViewProps> = ({ agentId, onClose, accessT
     } catch (error) {
       console.error("Error updating agent:", error);
       toast.error(t("agents.info.toasts.updateFailed"));
-    } finally {
-      setIsSaving(false);
     }
-  };
+  });
 
   if (isLoading) {
     return (

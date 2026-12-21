@@ -1,3 +1,5 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { NuqsTestingAdapter } from "nuqs/adapters/testing";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -124,6 +126,13 @@ beforeEach(() => {
     if (pathname.endsWith("/v1/agents") && server.teamAgents) {
       return server.teamAgents(new URL(request.url).searchParams.get("proposal_team_id"));
     }
+    if (
+      control.selected &&
+      pathname.endsWith("/team/list") &&
+      new URL(request.url).searchParams.get("user_id") !== "member"
+    ) {
+      return Response.json({}, { status: 403 });
+    }
     await server.ready;
     return surroundings(pathname) ?? requested(request.method, pathname + search, body ? JSON.parse(body) : null);
   });
@@ -159,6 +168,8 @@ describe("agent change requests", () => {
     expect(await screen.findByRole("button", { name: "My proposals" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Version history" })).not.toBeInTheDocument();
     expect(requested).toHaveBeenCalledWith("GET", "/management/v1/users/me", null);
+    await userEvent.click(screen.getByRole("button", { name: "Propose a change" }));
+    expect(await screen.findByRole("option", { name: "Engineers" })).toHaveValue("t");
   });
 
   it("sends a rejected suggestion again with the author's edits", async () => {
@@ -185,15 +196,41 @@ describe("agent change requests", () => {
       if (path.includes("cursor=next")) return Response.json({ items: [row], next_cursor: null });
       return Response.json({ items: [{ ...row, id: "q", resource_id: "other" }], next_cursor: "next" });
     });
-    renderWithProviders(ui, { searchParams: { changes: "queue", changeStatus: "rejected" } });
+    const client = new QueryClient();
+    renderWithProviders(<QueryClientProvider client={client}>{ui}</QueryClientProvider>, {
+      searchParams: { changes: "queue", changeStatus: "rejected" },
+    });
     await user.click(await screen.findByRole("button", { name: "Load more" }));
     await user.click(await screen.findByRole("button", { name: /a · t/ }));
     expect(await screen.findByText('"after"')).toBeInTheDocument();
     expect(requested).toHaveBeenLastCalledWith("GET", `${root}/p`, null);
-    await user.click(screen.getByRole("button", { name: "Back to list" }));
-    expect(await screen.findByRole("button", { name: /a · t/ })).toBeInTheDocument();
+    const back = screen.getByRole("button", { name: "Back to list" });
+    expect(back).toHaveFocus();
+    await user.click(back);
+    expect(await screen.findByRole("button", { name: /a · t/ })).toHaveFocus();
+    expect(requested).toHaveBeenCalledTimes(3);
     expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue("rejected");
     expect(requested).toHaveBeenCalledWith("GET", `${root}?status=rejected`, null);
+  });
+
+  it("updates the agent when browser navigation leaves a pending deployment without reopening the review", async () => {
+    const user = userEvent.setup();
+    const view = (searchParams: Record<string, string>) => (
+      <NuqsTestingAdapter hasMemory searchParams={searchParams}>
+        {ui}
+      </NuqsTestingAdapter>
+    );
+    const { rerender } = renderWithProviders(view(detail.searchParams));
+    const deploy = await screen.findByRole("button", { name: "Deploy" });
+    const slow = Promise.withResolvers<void>();
+    server.ready = slow.promise;
+    await user.click(deploy);
+    expect(deploy).toBeDisabled();
+    rerender(view({}));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await act(async () => slow.resolve());
+    await waitFor(() => expect(onDeployed).toHaveBeenCalledExactlyOnceWith("a"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("shows the reviewed JSON without rounding numbers or confusing null with absence", async () => {
@@ -471,6 +508,12 @@ describe("agent change requests", () => {
     await user.click(screen.getByRole("button", { name: "Submit for review" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not confirm the result.");
     expect(screen.getByRole("button", { name: "Submit for review" })).toBeDisabled();
+    const picker = screen.getByRole("combobox", { name: "Agent" });
+    await user.selectOptions(picker, "");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await user.selectOptions(picker, "a");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not confirm the result.");
+    expect(screen.getByRole("button", { name: "Submit for review" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Description")).toHaveValue("my draft");
@@ -483,6 +526,12 @@ describe("agent change requests", () => {
     renderWithProviders(ui, { searchParams: { changes: "propose" } });
     await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Team" }), "t");
     fireEvent.change(await screen.findByLabelText("Agent name"), { target: { value: "my draft" } });
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    for (let count = 0; count < 5; count++) {
+      await waitFor(() => expect(refresh).toBeEnabled());
+      await userEvent.click(refresh);
+    }
+    await waitFor(() => expect(refresh).toBeEnabled());
     server.agents = [agent];
     await screen.findByRole("option", { name: /Catalog/ }, { timeout: 4000 });
     expect(screen.getByLabelText("Agent name")).toHaveValue("my draft");

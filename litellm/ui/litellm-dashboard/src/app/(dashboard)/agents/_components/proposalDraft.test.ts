@@ -157,6 +157,11 @@ describe("proposal drafts", () => {
     expect(buildProposal(draft, "team")).toEqual({ invalid: "url" });
   });
 
+  it.each(["before", "after"])("rejects unsupported streaming edits with description %s", (description) => {
+    const draft = { ...proposalDraft(agent), streaming: "true", description };
+    expect(buildProposal(draft, "team", agent)).toEqual({ invalid: "streaming" });
+  });
+
   it("drops the skills a revised new agent no longer lists", () => {
     const card = { name: "new agent", description: "", url: "https://catalog.example", skills: [{ id: "search" }] };
     const suggested_change = { agent_name: "new agent", agent_card_params: card };

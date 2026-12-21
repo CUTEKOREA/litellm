@@ -130,7 +130,7 @@ function Changes(props: Props) {
             ) : (
               <>
                 {changeId ? (
-                  <Button variant="link" className="w-fit" onClick={() => void update({ changeId: null })}>
+                  <Button autoFocus variant="link" className="w-fit" onClick={() => void update({ changeId: null })}>
                     {t("back")}
                   </Button>
                 ) : (

@@ -1,9 +1,11 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import useAuthorized from "@/app/(dashboard)/hooks/useAuthorized";
+import type { Team } from "@/components/key_team_helpers/key_list";
+import { useControlPlane } from "@/contexts/ControlPlaneContext";
 import type { Agent } from "@/components/agents/types";
-import { getAgentsList } from "@/components/networking";
+import { getAgentsList, teamListCall } from "@/components/networking";
 import { backgroundFetchClient as client } from "@/lib/http/api";
 import { ApiError } from "@/lib/http/client";
 import { captureProxySession } from "@/lib/http/controlPlaneProxy";
@@ -22,23 +24,55 @@ export function managed(agent: Agent): agent is ManagedAgent {
 const readOptions = { retry: false, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false } as const;
 const pageOptions = {
   ...readOptions,
+  staleTime: Infinity,
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (page: components["schemas"]["AgentChangePage"]) => page.next_cursor,
 };
 
+export function useProposalTeams(userId: string) {
+  const { accessToken } = useAuthorized();
+  const plane = useControlPlane();
+  const options = {
+    ...readOptions,
+    enabled: Boolean(accessToken && userId),
+    queryKey: ["agentChangeTeams", plane?.selected, userId],
+    queryFn: () => teamListCall(accessToken ?? "", null, userId),
+  };
+  return useQuery<Team[]>(options);
+}
+
 export function useManagedAgents(target?: string, team?: string) {
   const { accessToken } = useAuthorized();
-  const options = { ...readOptions, enabled: team !== "", queryKey: ["agentChangeTargets", team] };
-  return useQuery({
-    ...options,
+  const options = {
+    ...readOptions,
+    enabled: team !== "",
+    queryKey: ["agentChangeTargets", team],
     queryFn: async () => (await getAgentsList(accessToken ?? "", false, team)).agents.filter(managed),
-    // A newly granted agent can take several seconds to reach every worker.
-    refetchInterval: ({ state }) => {
-      if (target === undefined || state.status !== "success" || state.dataUpdateCount > 4) return false;
-      if (state.data?.some((agent) => !target || agent.agent_id === target)) return false;
-      return 1000 * state.dataUpdateCount;
-    },
-  });
+  };
+  const list = useQuery(options);
+  const { isFetching, refetch, dataUpdatedAt } = list;
+  const missing =
+    target !== undefined && list.isSuccess && !list.data.some((agent) => !target || agent.agent_id === target);
+  const retries = useRef(0);
+  useEffect(() => {
+    retries.current = 0;
+  }, [missing, target, team]);
+  useEffect(() => {
+    if (!missing || isFetching || retries.current >= 4) return;
+    const timer = setTimeout(
+      () => {
+        retries.current++;
+        void refetch();
+      },
+      1000 * (retries.current + 1),
+    );
+    return () => clearTimeout(timer);
+  }, [missing, target, team, isFetching, dataUpdatedAt, refetch]);
+  function reload() {
+    retries.current = 0;
+    void refetch();
+  }
+  return { ...list, reload };
 }
 
 export function useChanges(resourceId?: string, status?: ChangeSummary["status"], enabled = true) {
@@ -114,9 +148,9 @@ export function changeFailure(error: unknown) {
 
 export type ActionFailure = ReturnType<typeof changeFailure> & { action: Action };
 
-export function useChangeAction(onSuccess: (detail: ChangeDetail) => void) {
+export function useChangeAction(onSuccess: (detail: ChangeDetail) => void, initialError?: ActionFailure) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<ActionFailure>();
+  const [error, setError] = useState(initialError);
   const active = useRef(false);
   const locked = useRef(false);
   useEffect(() => {
@@ -127,12 +161,15 @@ export function useChangeAction(onSuccess: (detail: ChangeDetail) => void) {
   }, []);
 
   const blocked = busy || Boolean(error?.outdated || error?.uncertain);
-  const send = async (action: Action): Promise<ActionFailure | undefined> => {
+  const send = async (
+    action: Action,
+    onDetached?: (result: ChangeDetail) => void,
+  ): Promise<ActionFailure | undefined> => {
     if (locked.current || blocked) return;
     const sameSession = captureProxySession();
     const fail = (reason?: unknown) => {
       const failure = { ...changeFailure(reason), action };
-      setError(failure);
+      if (active.current) setError(failure);
       return failure;
     };
     locked.current = true;
@@ -140,15 +177,29 @@ export function useChangeAction(onSuccess: (detail: ChangeDetail) => void) {
     setError(undefined);
     try {
       const { data } = await submit(action);
-      if (!active.current || !sameSession()) return;
+      if (!sameSession()) return;
       if (!data) return fail();
-      onSuccess(data);
+      if (active.current) onSuccess(data);
+      else onDetached?.(data);
     } catch (reason) {
-      if (active.current && sameSession()) return fail(reason);
+      if (sameSession()) return fail(reason);
     } finally {
       locked.current = false;
       if (active.current) setBusy(false);
     }
   };
   return { send, busy, error, blocked, clearError: () => setError(undefined) };
+}
+
+export function useAgentWrite<T>(agentId: string, mutationFn: (input: T) => Promise<void>) {
+  const client = useQueryClient();
+  const mutationKey = ["agentWrite", agentId];
+  const busy = useIsMutating({ mutationKey }) > 0;
+  const options = { mutationKey, mutationFn, retry: false, networkMode: "always" } as const;
+  const { mutateAsync } = useMutation(options);
+  const run = async (input: T) => {
+    if (client.isMutating({ mutationKey })) return;
+    await mutateAsync(input);
+  };
+  return { busy, run };
 }

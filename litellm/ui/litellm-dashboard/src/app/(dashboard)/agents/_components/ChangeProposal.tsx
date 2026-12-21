@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useTeams } from "@/app/(dashboard)/hooks/teams/useTeams";
 import { Button } from "@/components/ui/button";
-import { type ChangeDetail, useManagedAgents } from "./changeRequests";
+import { type ChangeDetail, useManagedAgents, useProposalTeams } from "./changeRequests";
 import { ProposalEditor, type CachedDraft, type ProposalProps } from "./ProposalEditor";
 
 function useTarget(team: string, earlier?: ChangeDetail) {
@@ -24,14 +23,14 @@ function useTarget(team: string, earlier?: ChangeDetail) {
 export function ChangeProposal(props: ProposalProps & { userId: string }) {
   const { t } = useTranslation("translation", { keyPrefix: "agents.changes" });
   const { userId, earlier } = props;
-  const teams = useTeams();
+  const teams = useProposalTeams(userId);
   const [team, setTeam] = useState(earlier?.team_id ?? "");
   const available = teams.data?.filter(
     (row) => !row.blocked && row.members_with_roles?.some((m) => m.user_id === userId),
   );
   const activeTeam = available?.some((row) => row.team_id === team) ? team : "";
   const { list, agents, target, setTarget, selected, unlisted, showRetry, canReload } = useTarget(activeTeam, earlier);
-  const reload = () => void list.refetch();
+  const reload = list.reload;
   const [drafts, setDrafts] = useState(new Map<string, CachedDraft>());
   const draftKey = target ? JSON.stringify([activeTeam, target]) : "";
   const missing = Boolean(target && !selected);

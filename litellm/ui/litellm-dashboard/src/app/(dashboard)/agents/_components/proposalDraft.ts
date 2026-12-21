@@ -54,6 +54,7 @@ function parse<T>(input: string, schema: z.ZodType<T>) {
 }
 
 function cardChanges(draft: Draft, original: Draft, creating: boolean, suggested: unknown): Section {
+  if (!creating && draft.streaming === "true") return { invalid: "streaming" };
   const card = record(suggested);
   const skillsChanged = draft.skills.trim() !== "" && draft.skills !== original.skills;
   const skills = skillsChanged ? parse(draft.skills, z.array(object)) : undefined;

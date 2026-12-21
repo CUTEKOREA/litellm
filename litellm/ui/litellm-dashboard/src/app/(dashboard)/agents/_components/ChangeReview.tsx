@@ -14,7 +14,14 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { displayTimestamp } from "@/i18n/displayDate";
 import { ChangeError, ChangeValue } from "./ChangeFeedback";
-import { type Action, type ActionFailure, type ChangeDetail, useChangeAction, useChangeDetail } from "./changeRequests";
+import {
+  type Action,
+  type ActionFailure,
+  type ChangeDetail,
+  useAgentWrite,
+  useChangeAction,
+  useChangeDetail,
+} from "./changeRequests";
 import { ReviewDiff, reviewDiff } from "./ReviewDiff";
 
 type ReviewProps = {
@@ -124,7 +131,9 @@ function Restore({ row, blocked, send, expected }: Controls & { expected: number
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
-          <Button onClick={() => restore(row.resource_id, source)}>{t("confirmRestore")}</Button>
+          <Button disabled={blocked} onClick={() => restore(row.resource_id, source)}>
+            {t("confirmRestore")}
+          </Button>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -167,20 +176,24 @@ function ReviewBody({
   const follow = (failure?: ActionFailure) => {
     if (failure && agentMayHaveChanged(failure)) onAgentChanged(row.resource_id);
   };
-  const send = async (request: Action) => {
+  const detached = (result: ChangeDetail) => {
+    if (result.status === "deployed") onAgentChanged(result.resource_id);
+    onRefresh();
+  };
+  const { busy, run: send } = useAgentWrite(row.resource_id, async (request: Action) => {
     onBusy(true);
     try {
-      follow(await action.send(request));
+      follow(await action.send(request, detached));
     } finally {
       onBusy(false);
     }
-  };
+  });
   const refresh = () => {
     follow(action.error);
     onRefresh();
     action.clearError();
   };
-  const controls = { row, blocked: action.blocked, send };
+  const controls = { row, blocked: action.blocked || busy, send };
   return (
     <div className="grid min-w-0 gap-4 break-words">
       <ReviewSummary row={row} />
@@ -198,12 +211,16 @@ function ReviewBody({
       {action.error && <ChangeError error={action.error} next={{ label: "reload", run: refresh }} />}
       {canDecide && <Decision {...controls} {...{ note, setNote }} canDeploy={canDeploy && diff.success} />}
       {canWithdraw && (
-        <Button variant="outline" disabled={action.blocked} onClick={() => void send({ type: "withdraw", id: row.id })}>
+        <Button
+          variant="outline"
+          disabled={controls.blocked}
+          onClick={() => void send({ type: "withdraw", id: row.id })}
+        >
           {t("withdraw")}
         </Button>
       )}
       {canRevise && (
-        <Button disabled={action.blocked} onClick={() => onRevise(row)}>
+        <Button disabled={controls.blocked} onClick={() => onRevise(row)}>
           {t("revise")}
         </Button>
       )}

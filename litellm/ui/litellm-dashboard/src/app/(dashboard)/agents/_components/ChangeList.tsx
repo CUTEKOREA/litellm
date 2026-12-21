@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { displayTimestamp } from "@/i18n/displayDate";
@@ -32,11 +33,12 @@ export function ChangeList({
   detail?: (head: number | null) => React.ReactNode;
 }) {
   const { t } = useTranslation("translation", { keyPrefix: "agents.changes" });
+  const [selected, setSelected] = useState<string>();
   const page = useChanges(resourceId, status, !detail || Boolean(resourceId));
   const rows = page.data?.pages.flatMap((part) => part.items) ?? [];
   if (detail && !resourceId) return detail(null);
   if (page.isError && !page.data && !detail) return <LoadFailed page={page} />;
-  if (page.isPending || (page.isFetching && !page.isFetchingNextPage)) return <p role="status">{t("loading")}</p>;
+  if (page.isPending || (detail && page.isRefetching)) return <p role="status">{t("loading")}</p>;
   if (detail) {
     return (
       <>
@@ -58,7 +60,11 @@ export function ChangeList({
           type="button"
           key={row.id}
           className="grid min-w-0 gap-1 rounded-md border p-3 text-left break-all hover:bg-muted focus-visible:ring-2"
-          onClick={() => onSelect(row.id)}
+          autoFocus={selected === row.id}
+          onClick={() => {
+            setSelected(row.id);
+            onSelect(row.id);
+          }}
         >
           <span className="font-medium">
             {row.version == null ? t(`state.${row.status}`) : t("version", { version: row.version })} ·{" "}

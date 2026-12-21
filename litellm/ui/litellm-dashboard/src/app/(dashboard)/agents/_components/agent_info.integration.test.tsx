@@ -4,6 +4,8 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders as render } from "../../../../../tests/test-utils";
 import userEvent, { PointerEventsCheckLevel } from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { backgroundFetchClient } from "@/lib/http/api";
+import { ChangeReview } from "./ChangeReview";
 import AgentInfoView from "./agent_info";
 import * as networking from "@/components/networking";
 import type { AgentCreateInfo } from "@/components/networking";
@@ -155,6 +157,50 @@ describe("AgentInfoView update payload", () => {
     vi.mocked(networking.patchAgentCall)
       .mockReset()
       .mockResolvedValue({} as never);
+  });
+
+  it("prevents deployment while the same agent's settings are still being saved", async () => {
+    const user = setup();
+    const queryClient = new QueryClient();
+    const pending = Promise.withResolvers<never>();
+    vi.mocked(networking.patchAgentCall).mockReturnValueOnce(pending.promise);
+    const change = {
+      id: "request",
+      resource_id: "agent-1",
+      status: "proposed",
+      created_at: "2026-01-02T10:00:00Z",
+      actions: ["reject", "deploy"],
+      made_from: 1,
+      current_version: 1,
+      suggested_change: null,
+      diff: { changed_public_fields: {}, destinations: {}, header_names: {}, protected_changes: [] },
+    };
+    const request = vi.spyOn(backgroundFetchClient, "GET").mockResolvedValue({ data: change } as never);
+    try {
+      render(
+        <QueryClientProvider client={queryClient}>
+          <AgentInfoView agentId="agent-1" onClose={vi.fn()} accessToken="tok" isAdmin />
+          <ChangeReview
+            id="request"
+            admin
+            historyAgent={null}
+            onBusy={vi.fn()}
+            onSuccess={vi.fn()}
+            onRefresh={vi.fn()}
+            onAgentChanged={vi.fn()}
+            onRevise={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+      await openEditor(user);
+      expect(await screen.findByRole("button", { name: "Deploy" })).toBeEnabled();
+      await save(user);
+      expect(screen.getByRole("button", { name: "Deploy" })).toBeDisabled();
+      pending.resolve({} as never);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Deploy" })).toBeEnabled());
+    } finally {
+      request.mockRestore();
+    }
   });
 
   it("keeps an Okta binding when the agent is renamed", async () => {

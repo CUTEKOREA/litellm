@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { type ChangeDetail, type ManagedAgent, useChangeAction } from "./changeRequests";
+import { type ActionFailure, type ChangeDetail, type ManagedAgent, useChangeAction } from "./changeRequests";
 import { ChangeError, ChangeValue } from "./ChangeFeedback";
 import { buildProposal, proposalDraft, rebasedDraft } from "./proposalDraft";
 
@@ -13,7 +13,7 @@ export type ProposalProps = {
   onSuccess: (result: ChangeDetail) => void;
 };
 
-export type CachedDraft = { base?: ManagedAgent; draft: ReturnType<typeof proposalDraft> };
+export type CachedDraft = { error?: ActionFailure; base?: ManagedAgent; draft: ReturnType<typeof proposalDraft> };
 type EditorProps = ProposalProps & {
   cached?: CachedDraft;
   onDraft: (value: CachedDraft) => void;
@@ -50,11 +50,11 @@ function Reconcile({
   );
 }
 
-function nextStep(action: ReturnType<typeof useChangeAction>, onReload: () => void) {
-  if (action.error?.uncertain) return { label: "retry", run: action.clearError } as const;
-  if (!action.error?.outdated) return undefined;
+function nextStep(error: ActionFailure, clear: () => void, onReload: () => void) {
+  if (error.uncertain) return { label: "retry", run: clear } as const;
+  if (!error.outdated) return undefined;
   const run = () => {
-    action.clearError();
+    clear();
     onReload();
   };
   return { label: "reload", run } as const;
@@ -72,7 +72,11 @@ export function ProposalEditor(props: EditorProps) {
   const { t } = useTranslation("translation", { keyPrefix: "agents.changes" });
   const { base, draft, cardAllowed } = editorDraft(props);
   const [accepted, setAccepted] = useState<number>();
-  const action = useChangeAction(onSuccess);
+  const action = useChangeAction(onSuccess, props.cached?.error);
+  function clearWarning() {
+    action.clearError();
+    props.onDraft({ base, draft });
+  }
   const moved = hasMoved(agent, base, earlier);
   const behind = Boolean(agent && listFailed);
   const result = buildProposal(draft, team, base, earlier);
@@ -81,14 +85,15 @@ export function ProposalEditor(props: EditorProps) {
   function accept(checked: boolean) {
     setAccepted(checked ? agent?.version : undefined);
     if (!checked) return;
-    props.onDraft({ base: agent, draft: rebasedDraft(draft, base, agent, earlier) });
+    props.onDraft({ error: props.cached?.error, base: agent, draft: rebasedDraft(draft, base, agent, earlier) });
   }
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!canSend || action.blocked || !("body" in result)) return;
     onBusy(true);
     try {
-      await action.send({ type: "propose", body: result.body });
+      const error = await action.send({ type: "propose", body: result.body });
+      if (error?.uncertain || error?.outdated) props.onDraft({ base, draft, error });
     } finally {
       onBusy(false);
     }
@@ -100,7 +105,7 @@ export function ProposalEditor(props: EditorProps) {
       disabled: action.busy,
       ...(type === "number" && { step: "any", min: 0 }),
       onChange: (e: React.ChangeEvent<HTMLTextAreaElement | HTMLInputElement>) =>
-        props.onDraft({ base, draft: { ...draft, [key]: e.target.value } }),
+        props.onDraft({ error: props.cached?.error, base, draft: { ...draft, [key]: e.target.value } }),
     };
     return (
       <label className="grid min-w-0 gap-1">
@@ -143,7 +148,11 @@ export function ProposalEditor(props: EditorProps) {
                 checked={draft.streaming === "true"}
                 disabled={action.busy}
                 onChange={(event) =>
-                  props.onDraft({ base, draft: { ...draft, streaming: String(event.target.checked) } })
+                  props.onDraft({
+                    error: props.cached?.error,
+                    base,
+                    draft: { ...draft, streaming: String(event.target.checked) },
+                  })
                 }
               />
               {t("fields.streaming")}
@@ -170,7 +179,7 @@ export function ProposalEditor(props: EditorProps) {
           {result.invalid === "empty" ? t("emptyChange") : t("invalid", { field: t(`fields.${result.invalid}`) })}
         </p>
       )}
-      {action.error && <ChangeError error={action.error} next={nextStep(action, onReload)} />}
+      {action.error && <ChangeError error={action.error} next={nextStep(action.error, clearWarning, onReload)} />}
       <Button type="submit" disabled={!canSend || action.blocked || !("body" in result)}>
         {t("submit")}
       </Button>
