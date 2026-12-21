@@ -1,4 +1,5 @@
 import { useState, type ComponentProps } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
@@ -84,9 +85,10 @@ interface RoleEditorProps {
 export const RoleEditor = ({ role, options, onClose }: RoleEditorProps) => {
   const { t } = useTranslation();
   const [loaded, setLoaded] = useState(role);
-  const { refetch, isFetching } = useRoles();
+  const { refetch } = useRoles();
+  const reload = useMutation({ mutationFn: () => refetch() });
   const save = useSaveRole();
-  const busy = save.isPending || isFetching;
+  const busy = save.isPending || reload.isPending;
   const unknown = loaded?.unknown_permissions ?? [];
   const schema = z.object({
     name: z.string().trim().min(1, t("users.roles.editor.nameRequired")).max(MAX_NAME_LENGTH),
@@ -95,8 +97,7 @@ export const RoleEditor = ({ role, options, onClose }: RoleEditorProps) => {
   });
   const form = useZodForm(schema, { defaultValues: toFormValues(role) });
 
-  const reload = async () => {
-    const { data, error } = await refetch();
+  const applyReload = ({ data, error }: Awaited<ReturnType<typeof refetch>>) => {
     if (error) {
       toast.fromError(error);
       return;
@@ -146,7 +147,13 @@ export const RoleEditor = ({ role, options, onClose }: RoleEditorProps) => {
                 {save.error.message}
                 {isStale(save.error) && (
                   <div className="mt-2">
-                    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void reload()}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => reload.mutate(undefined, { onSuccess: applyReload })}
+                    >
                       {t("users.roles.editor.reload")}
                     </Button>
                   </div>
