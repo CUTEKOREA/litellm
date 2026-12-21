@@ -160,7 +160,7 @@ function DeleteServerDialog({
 }
 
 const mayDeleteServers = (isAdmin: boolean, isViewOnly: boolean, permissions: Permissions): boolean =>
-  (isAdmin && !isViewOnly) || hasPermission(permissions, "mcp.server.delete");
+  !isViewOnly && (isAdmin || hasPermission(permissions, "mcp.server.delete"));
 
 const MCPServers: React.FC<MCPServerProps> = ({ accessToken, userRole, userID, isViewOnly = false }) => {
   const { t } = useTranslation();
@@ -192,7 +192,7 @@ const MCPServers: React.FC<MCPServerProps> = ({ accessToken, userRole, userID, i
     });
   }, [mcpServers, healthStatuses]);
 
-  const { permissions, isError: permissionsUnavailable } = useMyPermissions();
+  const { permissions, isError: permissionsUnavailable, isLoading: permissionsLoading } = useMyPermissions();
   const access = mcpPageAccess(userRole, permissions);
   const { isAdmin } = access;
   const canDeleteServer = mayDeleteServers(isAdmin, isViewOnly, permissions);
@@ -409,7 +409,7 @@ const MCPServers: React.FC<MCPServerProps> = ({ accessToken, userRole, userID, i
               <Button
                 className="shrink-0"
                 variant="secondary"
-                disabled={writeDenied}
+                disabled={writeDenied || isViewOnly}
                 onClick={() => setImportVisible(true)}
               >
                 {t("mcpServers.servers.header.importFromJson")}
@@ -420,7 +420,7 @@ const MCPServers: React.FC<MCPServerProps> = ({ accessToken, userRole, userID, i
             >
               <Button
                 className="shrink-0"
-                disabled={writeDenied}
+                disabled={writeDenied || isViewOnly}
                 onClick={() => (controlPlane ? setModalVisible(true) : setDiscoveryVisible(true))}
               >
                 {t("mcpServers.servers.header.addServer")}
@@ -430,6 +430,7 @@ const MCPServers: React.FC<MCPServerProps> = ({ accessToken, userRole, userID, i
         ) : (
           <Button
             className="shrink-0"
+            disabled={permissionsLoading || isViewOnly}
             onClick={() => {
               setPrefillData(null);
               setModalVisible(true);
@@ -504,6 +505,7 @@ const MCPServers: React.FC<MCPServerProps> = ({ accessToken, userRole, userID, i
         />
         <CreateMCPServer
           addsDirectly={access.canAddServer}
+          canShare={!access.canAddServer || isAdmin || hasPermission(permissions, "mcp.server.connection.update")}
           editable={groupsForNewServer(access)}
           userID={userID}
           accessToken={accessToken}
@@ -722,7 +724,11 @@ const MCPServers: React.FC<MCPServerProps> = ({ accessToken, userRole, userID, i
           </TabsContent>
           {controlPlane ? (
             <TabsContent value="toolsets">
-              <MCPToolsetsTab accessToken={accessToken} canWrite={access.canWriteToolsets} />
+              <MCPToolsetsTab
+                accessToken={accessToken}
+                canWrite={access.canWriteToolsets && !isViewOnly}
+                managesServers={access.canReadServers}
+              />
             </TabsContent>
           ) : (
             <MCPManagementTabPanels

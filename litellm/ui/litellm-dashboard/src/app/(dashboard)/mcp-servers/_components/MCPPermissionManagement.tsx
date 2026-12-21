@@ -24,6 +24,7 @@ import { listControl } from "./mcpFormStore";
 
 interface MCPPermissionManagementProps {
   availableAccessGroups: string[];
+  canShare?: boolean;
   mcpServer: MCPServer | null;
   /**
    * The auth type as seen through the gate that mounts the auth_type field.
@@ -114,6 +115,7 @@ const StaticHeadersFieldArray: React.FC = () => {
 
 const MCPPermissionManagement: React.FC<MCPPermissionManagementProps> = ({
   availableAccessGroups,
+  canShare = true,
   mcpServer,
   mountedAuthType,
 }) => {
@@ -227,6 +229,7 @@ const MCPPermissionManagement: React.FC<MCPPermissionManagementProps> = ({
                 <Switch
                   aria-label={t("mcpServers.permissionManagement.allowAllKeys.label")}
                   {...switchControl(control)}
+                  disabled={!canShare}
                 />
               )}
             </MountedFormField>
@@ -276,6 +279,7 @@ const MCPPermissionManagement: React.FC<MCPPermissionManagementProps> = ({
                   <Switch
                     aria-label={t("mcpServers.permissionManagement.delegateAuth.label")}
                     {...switchControl(control)}
+                    disabled={!canShare}
                   />
                 )}
               </MountedFormField>
@@ -304,6 +308,7 @@ const MCPPermissionManagement: React.FC<MCPPermissionManagementProps> = ({
                   <Switch
                     aria-label={t("mcpServers.permissionManagement.oauthPassthrough.label")}
                     {...switchControl(control)}
+                    disabled={!canShare}
                   />
                 )}
               </MountedFormField>
@@ -335,6 +340,7 @@ const MCPPermissionManagement: React.FC<MCPPermissionManagementProps> = ({
             {(control) => (
               <MultiSelect
                 {...tagsControl(control, t)}
+                disabled={!canShare}
                 options={availableAccessGroups.map((group) => ({ label: group, value: group }))}
                 placeholder={t("mcpServers.permissionManagement.accessGroups.placeholder")}
                 className="rounded-lg"
@@ -384,7 +390,11 @@ const MCPPermissionManagement: React.FC<MCPPermissionManagementProps> = ({
                 </SimpleTooltip>
               </span>
             </FieldLabel>
-            <StaticHeadersFieldArray />
+            <LockableSection
+              group={Object.values(mcpServer?.static_headers ?? {}).includes("[hidden]") ? "proxy_admin" : "connection"}
+            >
+              <StaticHeadersFieldArray />
+            </LockableSection>
           </Field>
         </LockableSection>
       </CollapsibleContent>
