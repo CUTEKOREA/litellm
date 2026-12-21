@@ -185,6 +185,13 @@ describe("CreateMCPServer for a role that adds servers", () => {
     expect(screen.getByRole("option", { name: "API Key" })).not.toHaveAttribute("data-disabled");
   });
 
+  it("requires connection permission to share a newly created server with all keys", async () => {
+    const { rerender } = render(<CreateMCPServer {...forRole} />);
+    expect(await switchFor("Allow All LiteLLM Keys")).toHaveAttribute("aria-disabled", "true");
+    rerender(<CreateMCPServer {...forRole} canShare />);
+    expect(await switchFor("Allow All LiteLLM Keys")).not.toHaveAttribute("aria-disabled", "true");
+  });
+
   it("hides the costs, which only a proxy admin may set", () => {
     const { rerender } = render(<CreateMCPServer {...forRole} />);
     expect(screen.queryByTestId("mcp-cost-config")).not.toBeInTheDocument();

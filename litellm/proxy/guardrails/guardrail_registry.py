@@ -636,23 +636,17 @@ class GuardrailRegistry:
                 "guardrail_info": guardrail_info,
                 "updated_at": datetime.now(timezone.utc),
             }
-            where: Final = {"guardrail_id": guardrail_id}
+            where: Final = {
+                "guardrail_id": guardrail_id,
+                **({"updated_at": expected_updated_at} if expected_updated_at is not None else {}),
+            }
             table: Final = _guardrail_table(prisma_client, use_writer=expected_updated_at is not None)
-            if expected_updated_at is not None and not await table.update_many(
-                where={**where, "updated_at": expected_updated_at}, data=data
-            ):
-                raise GuardrailChangedMeanwhileError
-            updated_guardrail: Final[_GuardrailRowLike | None] = (
-                await table.update(where=where, data=data)
-                if expected_updated_at is None
-                else await table.find_unique(where=where)
-            )
+            updated_guardrail: Final = await table.update(where=where, data=data)
             if updated_guardrail is None:
+                if expected_updated_at is not None:
+                    raise GuardrailChangedMeanwhileError
                 raise ValueError(f"Guardrail not found, passed guardrail_id={guardrail_id}")
-
-            if expected_updated_at is None:
-                return guardrail_from_db_row(updated_guardrail)
-            return guardrail_from_db_row({**dict(updated_guardrail), "updated_at": data["updated_at"]}.items())
+            return guardrail_from_db_row(updated_guardrail)
         except GuardrailChangedMeanwhileError:
             raise
         except Exception as e:

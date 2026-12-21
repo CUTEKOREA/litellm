@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from litellm.integrations.custom_guardrail import CustomGuardrail
 from litellm.proxy.guardrails.guardrail_registry import (
+    GuardrailChangedMeanwhileError,
     GuardrailRegistry,
     InMemoryGuardrailHandler,
     get_guardrail_initializer_from_hooks,
@@ -1961,12 +1962,17 @@ async def test_update_guardrail_in_db_encrypts_and_returns_decrypted_row(monkeyp
 @pytest.mark.asyncio
 async def test_a_conditional_update_answers_with_the_version_it_saved_not_a_later_one() -> None:
     params: Final = {"guardrail": "litellm_content_filter", "mode": "pre_call"}
-    read_at, saved_later = (datetime(year, 1, 1, tzinfo=timezone.utc) for year in (2020, 2100))
+    read_at, persisted, saved_later = (
+        datetime(2026, 1, 1, microsecond=ms * 1000, tzinfo=timezone.utc) for ms in range(3)
+    )
     prisma_client: Final = MagicMock()
     table: Final = prisma_client.writer_db.litellm_guardrailstable
+    table.update = AsyncMock(
+        return_value=_Row(guardrail_id="g-1", guardrail_name="g", litellm_params=params, updated_at=persisted)
+    )
     table.update_many = AsyncMock(return_value=1)
     table.find_unique = AsyncMock(
-        return_value=_Row(guardrail_id="g-1", guardrail_name="g", litellm_params=params, updated_at=saved_later)
+        return_value=_Row(guardrail_id="g-1", guardrail_name="later", litellm_params=params, updated_at=saved_later)
     )
 
     result: Final = await GuardrailRegistry().update_guardrail_in_db(
@@ -1976,9 +1982,24 @@ async def test_a_conditional_update_answers_with_the_version_it_saved_not_a_late
         expected_updated_at=read_at,
     )
 
-    written: Final = table.update_many.call_args.kwargs
-    assert written["where"] == {"guardrail_id": "g-1", "updated_at": read_at}
-    assert result["updated_at"] == written["data"]["updated_at"]
+    assert (result["guardrail_name"], result["updated_at"]) == ("g", persisted)
+    assert table.update.call_args.kwargs["where"] == {"guardrail_id": "g-1", "updated_at": read_at}
+
+
+@pytest.mark.asyncio
+async def test_a_conditional_guardrail_update_refuses_a_changed_row() -> None:
+    prisma_client: Final = MagicMock()
+    table: Final = prisma_client.writer_db.litellm_guardrailstable
+    table.update = AsyncMock(return_value=None)
+    with pytest.raises(GuardrailChangedMeanwhileError):
+        await GuardrailRegistry().update_guardrail_in_db(
+            guardrail_id="g-1",
+            guardrail=Guardrail(
+                guardrail_name="g", litellm_params=LitellmParams(guardrail="hide-secrets", mode="pre_call")
+            ),
+            prisma_client=prisma_client,
+            expected_updated_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        )
 
 
 def test_encrypt_guardrail_litellm_params_does_not_double_encrypt(monkeypatch):

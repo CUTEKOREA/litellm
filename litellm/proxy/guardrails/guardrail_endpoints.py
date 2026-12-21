@@ -266,19 +266,21 @@ async def _decide_submission(
     data: Final = {"status": decision, "reviewed_at": now, "updated_at": now}
     if caller.user_role == LitellmUserRoles.PROXY_ADMIN:
         return await _guardrails_table(prisma_client).update(where={"guardrail_id": row.guardrail_id}, data=data)
+    if row.team_id is None:
+        raise HTTPException(status_code=403, detail="Only team submissions can be reviewed by a role.")
     submitted_by: Final = (_parse_json_field(row.guardrail_info) or {}).get("submitted_by_user_id")
     params: Final = decrypt_guardrail_litellm_params(_parse_json_field(row.litellm_params) or {})
     needs: Final = decide_needs(params, submitted_by, caller.user_id, approving=decision == "active")
     await _require_for_guardrails(caller, roles, needs, "Admin access required")
     table: Final = _guardrails_table(prisma_client, use_writer=True)
-    decided: Final = await table.update_many(
+    decided: Final = await table.update(
         where={"guardrail_id": row.guardrail_id, "status": "pending_review", "updated_at": row.updated_at}, data=data
     )
-    if not decided:
+    if decided is None:
         raise HTTPException(
             status_code=409, detail="This submission was changed or decided already. Reload it and try again."
         )
-    return await table.find_unique(where={"guardrail_id": row.guardrail_id})
+    return decided
 
 
 async def _create_guardrail_row(prisma_client: "PrismaClient", data: Mapping[str, object]) -> "LiteLLM_GuardrailsTable":
@@ -1264,7 +1266,14 @@ async def list_guardrail_submissions(
         active_count: Final = sum(1 for r in all_team_rows if (r.status or "active") == "active")
         rejected: Final = sum(1 for r in all_team_rows if (r.status or "active") == "rejected")
 
-        # Apply filters to get the submissions list
+        def full_access(row: "LiteLLM_GuardrailsTable") -> bool:
+            return is_admin or visible_team_ids is not None or row.team_id in own_team_ids
+
+        def searchable_info(row: "LiteLLM_GuardrailsTable") -> str:
+            if isinstance(row.guardrail_info, str) and full_access(row):
+                return row.guardrail_info
+            return str(as_fields(_parse_json_field(row.guardrail_info)).get("description", ""))
+
         rows = all_team_rows
         if status:
             rows = [r for r in rows if r.status == status]
@@ -1275,20 +1284,10 @@ async def list_guardrail_submissions(
             rows = [
                 r
                 for r in rows
-                if search_lower in (r.guardrail_name or "").lower()
-                or (
-                    isinstance(r.guardrail_info, dict)
-                    and search_lower in str((r.guardrail_info or {}).get("description", "")).lower()
-                )
-                or (isinstance(r.guardrail_info, str) and search_lower in r.guardrail_info.lower())
+                if search_lower in (r.guardrail_name or "").lower() or search_lower in searchable_info(r).lower()
             ]
 
-        items: Final = [
-            _row_to_submission_item(r)
-            if is_admin or visible_team_ids is not None or r.team_id in own_team_ids
-            else _submission_for_role(r, held)
-            for r in rows
-        ]
+        items: Final = [_row_to_submission_item(r) if full_access(r) else _submission_for_role(r, held) for r in rows]
         return ListGuardrailSubmissionsResponse(
             submissions=items,
             summary=GuardrailSubmissionSummary(
@@ -1329,7 +1328,7 @@ async def get_guardrail_submission(
             visible_team_ids: Final = await _get_user_team_ids(user_api_key_dict)
             if row.team_id is None or row.team_id not in visible_team_ids:
                 held: Final = await roles.held()
-                if Permission.GUARDRAIL_READ in held:
+                if row.team_id is not None and Permission.GUARDRAIL_READ in held:
                     return _submission_for_role(row, held)
                 raise HTTPException(
                     status_code=403,
@@ -1670,14 +1669,22 @@ async def patch_guardrail(
             and litellm_params.scan_tool_descriptions_as_text is True
         )
 
+        still_current: Final = not by_role or (
+            await GUARDRAIL_REGISTRY.get_guardrail_by_id_from_db(
+                guardrail_id=guardrail_id, prisma_client=prisma_client, use_writer=True
+            )
+            == result
+        )
         try:
-            IN_MEMORY_GUARDRAIL_HANDLER.sync_guardrail_from_db(
-                guardrail=cast(Guardrail, result) if mounted_guardrail_class(guardrail) else guardrail,
-                reject_invalid_logging_only_scope=changes_logging_only_settings or changes_tool_description_scan_mode,
-            )
-            verbose_proxy_logger.info(
-                "Immediate sync: Successfully updated guardrail '%s' (ID: %s)", guardrail_name, guardrail_id
-            )
+            if still_current:
+                IN_MEMORY_GUARDRAIL_HANDLER.sync_guardrail_from_db(
+                    guardrail=cast(Guardrail, result) if by_role or mounted_guardrail_class(guardrail) else guardrail,
+                    reject_invalid_logging_only_scope=changes_logging_only_settings
+                    or changes_tool_description_scan_mode,
+                )
+                verbose_proxy_logger.info(
+                    "Immediate sync: Successfully updated guardrail '%s' (ID: %s)", guardrail_name, guardrail_id
+                )
         except (ValueError, TypeError) as update_error:
             # The new config is invalid (e.g. an unsupported on_flagged combination):
             # reinitialize_guardrail already restored the previous live instance, but

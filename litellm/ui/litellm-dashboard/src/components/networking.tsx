@@ -4770,9 +4770,15 @@ export const revokeMCPServerUserCredential = async (
   });
 };
 
-export const approveMCPServer = async (accessToken: string, serverId: string) => {
+const reviewVersion = (updatedAt?: string) =>
+  updatedAt ? "?expected_updated_at=" + encodeURIComponent(updatedAt) : "";
+
+export const approveMCPServer = async (accessToken: string, serverId: string, updatedAt?: string) => {
   try {
-    const url = (proxyBaseUrl ? `${proxyBaseUrl}` : "") + `/v1/mcp/server/${encodeURIComponent(serverId)}/approve`;
+    const url =
+      (proxyBaseUrl ? `${proxyBaseUrl}` : "") +
+      `/v1/mcp/server/${encodeURIComponent(serverId)}/approve` +
+      reviewVersion(updatedAt);
     const response = await fetch(url, {
       method: HTTP_REQUEST.PUT,
       headers: {
@@ -4792,9 +4798,17 @@ export const approveMCPServer = async (accessToken: string, serverId: string) =>
   }
 };
 
-export const rejectMCPServer = async (accessToken: string, serverId: string, reviewNotes?: string) => {
+export const rejectMCPServer = async (
+  accessToken: string,
+  serverId: string,
+  reviewNotes?: string,
+  updatedAt?: string,
+) => {
   try {
-    const url = (proxyBaseUrl ? `${proxyBaseUrl}` : "") + `/v1/mcp/server/${encodeURIComponent(serverId)}/reject`;
+    const url =
+      (proxyBaseUrl ? `${proxyBaseUrl}` : "") +
+      `/v1/mcp/server/${encodeURIComponent(serverId)}/reject` +
+      reviewVersion(updatedAt);
     const response = await fetch(url, {
       method: HTTP_REQUEST.PUT,
       headers: {

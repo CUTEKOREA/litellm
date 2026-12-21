@@ -57,6 +57,7 @@ from litellm.proxy.guardrails.guardrail_hooks.azure.prompt_shield import AzureCo
 from litellm.proxy.guardrails.guardrail_hooks.bedrock_guardrails import BedrockGuardrail
 from litellm.proxy.guardrails.guardrail_hooks.litellm_content_filter.content_filter import ContentFilterGuardrail
 from litellm.proxy.hooks.proxy_track_cost_callback import ProxyDBLogger
+from litellm.proxy.management.roles.authorize import CallerRoles
 from litellm.proxy.spend_tracking.spend_tracking_utils import get_logging_payload
 
 MOCK_ADMIN_USER = UserAPIKeyAuth(user_role=LitellmUserRoles.PROXY_ADMIN)
@@ -1641,6 +1642,47 @@ async def test_patch_guardrail_endpoint(
             assert mock_logger is not None
             mock_logger.warning.assert_called_once()
             assert "Failed to update" in str(mock_logger.warning.call_args)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("superseded", [True, False])
+async def test_a_role_installs_its_edit_only_while_it_is_current(mocker: MockerFixture, superseded: bool) -> None:
+    db: Final = mocker.Mock()
+    mocker.patch("litellm.proxy.proxy_server.prisma_client", db)
+    db.writer_db.query_raw = AsyncMock(return_value=[{"role_id": "editor", "permissions": ["guardrail.update"]}])
+    table: Final = db.writer_db.litellm_guardrailstable
+    handler: Final = _live_guardrails(mocker)
+    editor: Final = UserAPIKeyAuth(user_role=LitellmUserRoles.INTERNAL_USER, user_id="editor")
+
+    def version(second: int, enabled: bool) -> dict[str, object]:
+        return {
+            "guardrail_name": "toggle",
+            "guardrail_id": "g",
+            "updated_at": datetime(2026, 1, 1, second=second, tzinfo=timezone.utc),
+            "litellm_params": {
+                "guardrail": "litellm_content_filter",
+                "mode": "pre_call",
+                "default_on": enabled,
+                "blocked_words": [{"keyword": "sample", "action": "BLOCK"}],
+            },
+        }
+
+    saved: Final = version(1, True)
+    table.find_unique = AsyncMock(side_effect=[version(0, False), version(2, False) if superseded else saved])
+    table.update = AsyncMock(return_value=saved)
+    table.update_many = AsyncMock(return_value=1)
+    try:
+        result: Final = await patch_guardrail(
+            "g",
+            PatchGuardrailRequest(litellm_params=BaseLitellmParams(default_on=True)),
+            user_api_key_dict=editor,
+            roles=CallerRoles(user_id="editor", prisma_client=db),
+        )
+        assert result["litellm_params"]["default_on"] is True
+        assert ("g" in handler.IN_MEMORY_GUARDRAILS) is not superseded
+    finally:
+        if "g" in handler.IN_MEMORY_GUARDRAILS:
+            handler.delete_in_memory_guardrail("g")
 
 
 @pytest.mark.asyncio
