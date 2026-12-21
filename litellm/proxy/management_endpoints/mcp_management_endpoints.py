@@ -1666,7 +1666,7 @@ if MCP_AVAILABLE:
             else ()
         )
         statuses: Final = (
-            server_status_map | {server.server_id: server.status for server in additional}
+            server_status_map | dict((server.server_id, server.status) for server in additional)
             if additional
             else server_status_map
         )
