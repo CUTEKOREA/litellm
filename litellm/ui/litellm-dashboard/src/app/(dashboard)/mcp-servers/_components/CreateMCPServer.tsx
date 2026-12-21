@@ -82,6 +82,7 @@ export const mcpLogoImg = mcpLogo.src;
 
 interface CreateMCPServerProps {
   addsDirectly: boolean;
+  canShare?: boolean;
   editable?: ReadonlySet<EditGroup>;
   userID?: string | null;
   accessToken: string | null;
@@ -110,6 +111,7 @@ const CreateServerForm: React.FC<CreateMCPServerProps> = ({
   userID,
   addsDirectly,
   editable = EVERY_GROUP,
+  canShare = editable.has("proxy_admin"),
   accessToken,
   onCreateSuccess,
   isModalVisible,
@@ -997,6 +999,7 @@ const CreateServerForm: React.FC<CreateMCPServerProps> = ({
                   <MCPPermissionManagement
                     availableAccessGroups={availableAccessGroups}
                     mcpServer={null}
+                    canShare={canShare}
                     mountedAuthType={authSectionMounted ? watchedAuthType : undefined}
                   />
                 </div>
