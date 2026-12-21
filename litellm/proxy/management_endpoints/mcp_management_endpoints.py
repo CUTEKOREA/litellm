@@ -1652,24 +1652,31 @@ if MCP_AVAILABLE:
                 if server.server_id not in server_status_map:
                     server_status_map[server.server_id] = server.status
 
-        if not _is_restricted_virtual_key_request(user_api_key_dict) and await roles.holds(
+        check_remaining: Final = not _is_restricted_virtual_key_request(user_api_key_dict) and await roles.holds(
             Permission.MCP_SERVER_HEALTH_RUN
-        ):
-            unchecked: Final = [
+        )
+        unchecked: Final[list[str]] = (
+            [
                 server_id
                 for server_id in global_mcp_server_manager.get_registry()
                 if server_id not in server_status_map and (not server_ids or server_id in server_ids)
             ]
-            if unchecked:
-                additional: Final = await global_mcp_server_manager.get_all_mcp_servers_with_health_unfiltered(
-                    server_ids=unchecked
-                )
-                for server in additional:
-                    server_status_map[server.server_id] = server.status
-
+            if check_remaining
+            else []
+        )
+        additional: Final = (
+            await global_mcp_server_manager.get_all_mcp_servers_with_health_unfiltered(server_ids=unchecked)
+            if unchecked
+            else ()
+        )
+        statuses: Final = (
+            server_status_map | {server.server_id: server.status for server in additional}
+            if additional
+            else server_status_map
+        )
         return [
             {"server_id": server_id, "status": _mcp_health_status_for_response(status, include_reachability)}
-            for server_id, status in server_status_map.items()
+            for server_id, status in statuses.items()
         ]
 
     @router.post(
