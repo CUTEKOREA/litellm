@@ -187,7 +187,7 @@ export default function PassthroughAuthorizeSection({
         <Button
           variant="outline"
           onClick={oauthFlow.startOAuthFlow}
-          disabled={!!unavailableReason || oauthFlow.status === "authorizing" || oauthFlow.status === "exchanging"}
+          disabled={!!unavailableReason || ["authorizing", "exchanging"].includes(oauthFlow.status)}
         >
           {authorizeButtonLabel}
         </Button>

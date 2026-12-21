@@ -72,10 +72,10 @@ export const changesToSend = (
   const changed = changedKeys(next, saved).filter((key) => key !== "mcp_info" && editable.has(groupOfField(key)));
   const companions = SENT_TOGETHER.filter(([field]) => changed.includes(field))
     .flatMap(([, others]) => others)
-    .filter(
-      (key) =>
-        editable.has("proxy_admin") || (key !== "url" && key !== "credentials" && editable.has(groupOfField(key))),
-    );
+    .filter((key) => {
+      if (editable.has("proxy_admin")) return true;
+      return key !== "url" && key !== "credentials" && editable.has(groupOfField(key));
+    });
   const cleared = editable.has("proxy_admin") && changed.includes("transport") ? CLEARED_BY_TRANSPORT : [];
   const keys = [...new Set([...changed, ...companions, ...cleared])];
   const info = infoChanges(next, saved, editable, refresh);
