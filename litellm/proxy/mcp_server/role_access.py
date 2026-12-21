@@ -1,5 +1,3 @@
-"""Check an MCP server write against its caller's roles. A proxy admin passes without a role read."""
-
 from collections.abc import Iterator, Mapping, Sequence
 from itertools import chain
 from typing import TYPE_CHECKING, Final
@@ -90,7 +88,7 @@ async def require_to_reach(
 
 
 async def require_to_borrow_credentials(
-    server_id: str, caller: UserAPIKeyAuth, roles: CallerRoles, refusal: HTTPException
+    server_id: str, url: str | None, caller: UserAPIKeyAuth, roles: CallerRoles, refusal: HTTPException
 ) -> None:
     """A test under a saved server's id uses its credentials, so it is open only where a role may edit that server."""
     if caller.user_role == LitellmUserRoles.PROXY_ADMIN:
@@ -98,8 +96,17 @@ async def require_to_borrow_credentials(
     from litellm.proxy.proxy_server import prisma_client
 
     stored: Final = await get_mcp_server(prisma_client, server_id, use_writer=True) if prisma_client else None
-    if stored is None or gateway_only(stored, _key_header()):
+    target: Final = stored.url if stored is not None else None
+    same_address: Final = bool(url) and target == url
+    if stored is None or not same_address or gateway_only(stored, _key_header()):
         await require(caller, roles, NeedsProxyAdmin(), refusal)
+
+
+def require_to_delete(stored: LiteLLM_MCPServerTable | None) -> None:
+    if stored is None or gateway_only(stored, _key_header()):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail={"error": "Deleting this server needs a proxy admin."}
+        )
 
 
 async def require_to_create(
@@ -113,6 +120,21 @@ async def require_to_create(
     if payload.server_id is not None:
         await require(caller, roles, NeedsProxyAdmin(), refusal)
     await require_to_add(prisma_client, payload, caller, roles, refusal)
+
+
+async def require_to_import(
+    prisma_client: "PrismaClient",
+    payload: NewMCPServerRequest,
+    caller: UserAPIKeyAuth,
+    roles: CallerRoles,
+    refusal: HTTPException,
+    *,
+    skipped: bool,
+) -> None:
+    if skipped:
+        await require_to_reach(payload, caller, roles, refusal, Permission.MCP_SERVER_CREATE)
+    else:
+        await require_to_create(prisma_client, payload, caller, roles, refusal)
 
 
 async def require_to_edit(
