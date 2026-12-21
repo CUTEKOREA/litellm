@@ -129,6 +129,35 @@ def test_nobody_becomes_a_role_holder_through_the_team_they_share(scenario: Scen
     assert (held.status_code, held.json()["permissions"]) == (200, []), held.text
 
 
+def test_an_admin_edit_only_claims_its_own_changes(scenario: Scenario) -> None:
+    name: Final = f"srv_{uuid.uuid4().hex[:12]}"
+    created: Final = scenario.gateway.request(
+        "POST",
+        "/v1/mcp/server",
+        {"server_name": name, "alias": name, "transport": "http", "url": "https://mcp.example.invalid/mcp"},
+    )
+    assert created.status_code == 201, created.text
+    server_id: Final = created.json()["server_id"]
+    scenario.cleanups.callback(scenario.gateway.request, "DELETE", f"/v1/mcp/server/{server_id}")
+    with ThreadPoolExecutor(1) as worker, psycopg.connect(os.environ["DATABASE_URL"]) as other:
+        other.execute('UPDATE "LiteLLM_MCPServerTable" SET description = %s WHERE server_id = %s', ("first", server_id))
+        edit: Final = worker.submit(
+            scenario.gateway.request, "PUT", "/v1/mcp/server", {"server_id": server_id, "rpm": 60}
+        )
+        eventually(lambda: waiting_on("LiteLLM_MCPServerTable"), lambda count: count >= 1)
+        other.commit()
+        assert edit.result().status_code == 202
+
+    (change,) = eventually(
+        lambda: scenario.gateway.request("GET", "/audit", params={"object_id": server_id, "action": "updated"}).json()[
+            "audit_logs"
+        ],
+        bool,
+    )
+    assert change["before_value"]["description"] == "first"
+    assert change["updated_values"]["changed_fields"] == ["rpm"]
+
+
 def test_a_role_ends_the_open_invitations_a_team_admin_made(scenario: Scenario) -> None:
     team_id: Final = scenario.team()
     team_admin, target = (scenario.member(team_id, role=role) for role in ("admin", "user"))
@@ -147,6 +176,24 @@ def test_a_role_ends_the_open_invitations_a_team_admin_made(scenario: Scenario) 
     assert [opens(link) for link in links] == [True, True]
     assign(scenario.gateway, target, "mcp-viewer")
     assert [opens(link) for link in links] == [False, True]
+
+
+def test_a_team_invitation_issued_during_a_grant_cannot_outlive_it(scenario: Scenario) -> None:
+    team_id: Final = scenario.team()
+    manager, target = (scenario.member(team_id, role=role) for role in ("admin", "user"))
+    key: Final = scenario.key(user_id=manager)
+    path: Final = "/invitation/new"
+    old: Final = scenario.gateway.post(path, {"user_id": target}, key=key)
+    with ThreadPoolExecutor(2) as together, psycopg.connect(os.environ["DATABASE_URL"]) as lock:
+        lock.execute('SELECT 1 FROM "LiteLLM_InvitationLink" WHERE id = %s FOR UPDATE', (old["id"],))
+        grant: Final = together.submit(assign, scenario.gateway, target, "mcp-viewer")
+        eventually(lambda: waiting_on("LiteLLM_InvitationLink"), lambda count: count == 1)
+        invite: Final = together.submit(scenario.gateway.request, "POST", path, {"user_id": target}, key=key)
+        eventually(lambda: waiting_on("pg_advisory_xact_lock"), lambda count: count >= 1)
+        lock.rollback()
+        grant.result()
+        assert invite.result().status_code in (400, 403)
+    assert read_rows('SELECT id FROM "LiteLLM_InvitationLink" WHERE user_id = %s AND NOT is_accepted', (target,)) == []
 
 
 def test_an_invitation_being_claimed_while_its_user_gains_a_role_sets_no_password(scenario: Scenario) -> None:
