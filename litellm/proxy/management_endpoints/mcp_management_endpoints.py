@@ -279,7 +279,9 @@ if MCP_AVAILABLE:
         changed_meanwhile,
         merged_info,
         require_to_create,
+        require_to_delete,
         require_to_edit,
+        require_to_import,
     )
     from litellm.proxy.mcp_server.role_view import (
         hide_upstream_details,
@@ -876,6 +878,15 @@ if MCP_AVAILABLE:
         info: Final = _redact_mcp_credentials(server).mcp_info
         return server_for_role(server.model_copy(update={"mcp_info": info}), held)
 
+    async def _supplemental_view(roles: RolesOfCaller) -> frozenset[Permission]:
+        # A failed optional lookup cannot take away an independently authorized view.
+        try:
+            return await roles.held()
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_503_SERVICE_UNAVAILABLE or roles.opened_route:
+                raise
+            return frozenset()
+
     async def _widen_server_list(
         todays: Sequence[LiteLLM_MCPServerTable], held: frozenset[Permission]
     ) -> Sequence[LiteLLM_MCPServerTable]:
@@ -898,9 +909,12 @@ if MCP_AVAILABLE:
     async def _written_server_response(
         record: LiteLLM_MCPServerTable, caller: UserAPIKeyAuth, roles: RolesOfCaller
     ) -> LiteLLM_MCPServerTable:
-        return (
-            _redact_mcp_credentials(record) if _user_is_full_admin(caller) else _role_view(record, await roles.held())
-        )
+        if _user_is_full_admin(caller):
+            return _redact_mcp_credentials(record)
+        held: Final = await roles.held()
+        if Permission.MCP_SERVER_READ in held and not _is_restricted_virtual_key_request(caller):
+            return _role_view(record, held)
+        return LiteLLM_MCPServerTable(server_id=record.server_id, transport=record.transport)
 
     def _sanitize_mcp_server_list_for_non_admin(
         mcp_servers: Iterable[LiteLLM_MCPServerTable],
@@ -1586,7 +1600,7 @@ if MCP_AVAILABLE:
             filtered: Final = connected_app_view is True or any(
                 isinstance(value, str) and value.strip() for value in (team_id, user_id)
             )
-            return todays if filtered else await _widen_server_list(todays, await roles.held())
+            return todays if filtered else await _widen_server_list(todays, await _supplemental_view(roles))
 
         return redacted_mcp_servers
 
@@ -1666,12 +1680,12 @@ if MCP_AVAILABLE:
                 for server_id in global_mcp_server_manager.get_registry()
                 if server_id not in server_status_map and (not server_ids or server_id in server_ids)
             ]
-            checked: Final = (
-                await global_mcp_server_manager.get_all_mcp_servers_with_health_unfiltered(server_ids=unchecked)
-                if unchecked
-                else []
-            )
-            server_status_map.update({server.server_id: server.status for server in checked})
+            if unchecked:
+                additional: Final = await global_mcp_server_manager.get_all_mcp_servers_with_health_unfiltered(
+                    server_ids=unchecked
+                )
+                for server in additional:
+                    server_status_map[server.server_id] = server.status
 
         return [
             {"server_id": server_id, "status": _mcp_health_status_for_response(status, include_reachability)}
@@ -2099,6 +2113,8 @@ if MCP_AVAILABLE:
             bool, Query(description="Also return the tools the server's allowlist turns off.")
         ] = False,
     ) -> Mapping[str, object]:
+        if _is_restricted_virtual_key_request(user_api_key_dict):
+            raise HTTPException(status_code=403, detail={"error": "Restricted keys cannot list management tools."})
         if user_api_key_dict.user_role != LitellmUserRoles.PROXY_ADMIN_VIEW_ONLY:
             await require(
                 user_api_key_dict,
@@ -2165,20 +2181,14 @@ if MCP_AVAILABLE:
             name_client_ip=client_ip,
             match_name=True,
         )
-        held: Final = (
-            frozenset[Permission]()
-            if is_restricted_virtual_key or _user_is_full_admin(user_api_key_dict)
-            else await roles.held()
-        )
         views_all: Final = _get_user_mcp_management_mode() == "view_all"
         in_catalog: Final = (
-            (views_all or Permission.MCP_SERVER_READ in held)
+            (views_all or not _user_is_full_admin(user_api_key_dict))
             and not is_restricted_virtual_key
             and resolved is not None
             and resolved.table.approval_status in (None, MCPApprovalStatus.active, "approved")
             and global_mcp_server_manager.get_mcp_server_by_id(resolved.table.server_id) is not None
         )
-        shown_by_role: Final = in_catalog and Permission.MCP_SERVER_READ in held
         try:
             authorized: Final = await authorize_mcp_server(
                 resolved,
@@ -2195,10 +2205,13 @@ if MCP_AVAILABLE:
                 non_admin_missing="not_found",
                 allow_catalog_view=views_all and in_catalog,
             )
-        except HTTPException:
-            if resolved is None or not shown_by_role:
+        except HTTPException as refusal:
+            if refusal.status_code != 403 or resolved is None or not in_catalog:
                 raise
-            return _role_view(await _health_for_role(resolved.table, held, include_reachability), held)
+            required: Final = await roles.held()
+            if Permission.MCP_SERVER_READ not in required:
+                raise
+            return _role_view(await _health_for_role(resolved.table, required, include_reachability), required)
         mcp_server: Final = authorized.table
         from_db: Final = authorized.source == "db"
 
@@ -2226,7 +2239,10 @@ if MCP_AVAILABLE:
         # goes through the non-admin sanitizer
         if not _user_is_full_admin(user_api_key_dict):
             todays: Final = _sanitize_mcp_server_for_non_admin(redacted)
-            return union_of_views(todays, _role_view(mcp_server, held)) if shown_by_role else todays
+            held: Final = await _supplemental_view(roles) if in_catalog else frozenset[Permission]()
+            return (
+                union_of_views(todays, _role_view(mcp_server, held)) if Permission.MCP_SERVER_READ in held else todays
+            )
         return redacted
 
     @router.post(
@@ -2432,9 +2448,16 @@ if MCP_AVAILABLE:
             )
 
         classified: Final = tuple(_classify(index, conversion) for index, conversion in enumerate(conversions))
-        for entry in classified:
-            if isinstance(entry, ConvertedConnector):
-                await require_to_create(prisma_client, entry.request, user_api_key_dict, roles, refusal)
+        for conversion, entry in zip(conversions, classified, strict=True):
+            if isinstance(conversion, ConvertedConnector):
+                await require_to_import(
+                    prisma_client,
+                    conversion.request,
+                    user_api_key_dict,
+                    roles,
+                    refusal,
+                    skipped=isinstance(entry, MCPConnectorImportSkipped),
+                )
         outcomes: Final = tuple(
             [await _create(entry) if isinstance(entry, ConvertedConnector) else entry for entry in classified]
         )
@@ -2904,8 +2927,16 @@ if MCP_AVAILABLE:
 
         touched_access_group_ids: tuple[str, ...] = ()  # rebind-ok: set on the delete transaction, read after commit
 
+        deleted_view: LiteLLM_MCPServerTable | None = None  # rebind-ok: take the snapshot inside the delete transaction
+
         async def drop_access_group_grants(tx: RawExecutor, deleted: LiteLLM_MCPServerTable) -> None:
-            nonlocal touched_access_group_ids
+            nonlocal touched_access_group_ids, deleted_view
+            try:
+                deleted_view = readable_mcp_server(deleted)  # pyright: ignore[reportArgumentType]  # rebind-ok: transactional snapshot of a Prisma row
+            except ValueError:
+                verbose_proxy_logger.warning("Cannot read deleted MCP server %s for audit", server_id)
+            if not _user_is_full_admin(user_api_key_dict):
+                require_to_delete(deleted_view)
             touched_access_group_ids = await drop_mcp_server_from_access_groups(  # rebind-ok: see declaration
                 tx, _identifiers_only_this_server_answers_to(deleted)
             )
@@ -2926,7 +2957,7 @@ if MCP_AVAILABLE:
             "deleted",
             server_id,
             user_api_key_dict,
-            before=readable_mcp_server(mcp_server_record_deleted),  # pyright: ignore[reportArgumentType]  # a Prisma row behind the pin
+            before=deleted_view,
             changed_by=litellm_changed_by,
         )
         global_mcp_server_manager.remove_server(mcp_server_record_deleted)
@@ -3646,12 +3677,19 @@ if MCP_AVAILABLE:
             f in payload_fields_set for f in ADMIN_CONFIGURED_OAUTH_URL_FIELDS
         )
 
-        # try to update the mcp server
+        # Only the row locked by the write can establish which changes belong to this actor.
+        audit_before: LiteLLM_MCPServerTable | None = None  # rebind-ok: supplied inside the transaction
+
+        def remember_before(stored: LiteLLM_MCPServerTable | None) -> None:
+            nonlocal audit_before
+            audit_before = stored  # rebind-ok: see declaration
+
         mcp_server_record_updated: Final = await update_mcp_server(
             prisma_client,
             payload,
             touched_by=user_api_key_dict.user_id or LITELLM_PROXY_ADMIN_NAME,
             fields_set=payload_fields_set,
+            snapshot_before=remember_before if is_audit_logging_enabled() else None,
             expected_updated_at=edited_by_role.updated_at if edited_by_role is not None else None,
             stamp_oauth_urls=edited_by_role is None and (url_fields_updated or "mcp_info" in payload_fields_set),
         )
@@ -3670,7 +3708,7 @@ if MCP_AVAILABLE:
             "updated",
             payload.server_id,
             user_api_key_dict,
-            before=old_server_record,
+            before=audit_before,
             after=mcp_server_record_updated,
             changed_by=litellm_changed_by,
         )
@@ -3903,9 +3941,26 @@ if MCP_AVAILABLE:
         update_mcp_toolset,
     )
     from litellm.types.mcp_server.mcp_toolset import (
+        MCPToolset,
         NewMCPToolsetRequest,
         UpdateMCPToolsetRequest,
     )
+
+    async def _toolset_before_edit(prisma_client: "PrismaClient", toolset_id: str) -> MCPToolset | None:
+        try:
+            return await get_mcp_toolset(prisma_client, toolset_id) if is_audit_logging_enabled() else None
+        except Exception:  # noqa: BLE001 - an audit snapshot is advisory and cannot block an authorized edit
+            verbose_proxy_logger.warning("Cannot snapshot MCP toolset %s for audit", toolset_id)
+            return None
+
+    async def _check_toolset_name(prisma_client: "PrismaClient", name: str | None, caller: UserAPIKeyAuth) -> None:
+        if not name or _user_is_full_admin(caller):
+            return
+        configured: Final = global_mcp_server_manager.config_mcp_servers.values()
+        if any(name in (server.access_groups or ()) for server in configured) or await MCPServerRepository(
+            prisma_client, use_writer=True
+        ).table.find_first(where={"mcp_access_groups": {"has": name}}):
+            raise HTTPException(status_code=409, detail={"error": "An MCP access group already uses this name."})
 
     @router.post(
         "/toolset",
@@ -3938,6 +3993,7 @@ if MCP_AVAILABLE:
             )
             or LITELLM_PROXY_ADMIN_NAME
         )
+        await _check_toolset_name(prisma_client, payload.toolset_name, user_api_key_dict)
         try:
             result: Final = await create_mcp_toolset(prisma_client, payload, touched_by)
         except UniqueViolationError:
@@ -4036,9 +4092,8 @@ if MCP_AVAILABLE:
             )
             or LITELLM_PROXY_ADMIN_NAME
         )
-        replaced: Final = (
-            await get_mcp_toolset(prisma_client, payload.toolset_id) if is_audit_logging_enabled() else None
-        )
+        replaced: Final = await _toolset_before_edit(prisma_client, payload.toolset_id)
+        await _check_toolset_name(prisma_client, payload.toolset_name, user_api_key_dict)
         try:
             result: Final = await update_mcp_toolset(prisma_client, payload, touched_by)
         except UniqueViolationError:

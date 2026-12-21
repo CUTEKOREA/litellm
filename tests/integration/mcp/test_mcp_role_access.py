@@ -156,6 +156,7 @@ def test_creating_a_server_shows_its_creator_the_role_view(scenario: Scenario) -
         key=creator.key,
     )
     assert (created.status_code, canary in created.text) == (201, False), created.text
+    assert created.json()["server_name"] is None
     scenario.cleanups.callback(scenario.gateway.request, "DELETE", f"/v1/mcp/server/{created.json()['server_id']}")
     assert _stored(created.json()["server_id"])["url"].endswith(canary)
 
@@ -232,8 +233,23 @@ def test_an_import_skips_a_server_that_exists_and_adds_the_rest(scenario: Scenar
         return response.json()
 
     assert [server["name"] for server in imported(old)["imported"]] == [old]
+    refused: Final = scenario.gateway.request(
+        "POST",
+        "/v1/mcp/server/import",
+        {"mcpServers": {old: {"command": "python"}, new: {"type": "http", "url": UNREACHABLE}}},
+        key=creator.key,
+    )
+    assert refused.status_code == 403, refused.text
     again: Final = imported(old, new)
     assert [[server["name"] for server in again[part]] for part in ("skipped", "imported")] == [[old], [new]]
+
+
+def test_delegated_delete_cannot_remove_a_gateway_server(scenario: Scenario) -> None:
+    server_id: Final = _server(scenario, extra_headers=["Authorization"])
+    deleter: Final = holder(scenario, "mcp.server.delete")
+    refused: Final = scenario.gateway.request("DELETE", f"/v1/mcp/server/{server_id}", key=deleter.key)
+    assert refused.status_code == 403, refused.text
+    assert _stored(server_id) is not None
 
 
 def test_deleting_needs_its_own_permission(scenario: Scenario) -> None:
@@ -325,17 +341,22 @@ def test_a_keys_own_route_limits_still_bind_its_owner(scenario: Scenario) -> Non
 
 
 def test_toolsets_open_by_permission(scenario: Scenario) -> None:
-    server_id: Final = _server(scenario)
+    group: Final = unique("group")
+    server_id: Final = _server(scenario, mcp_access_groups=[group])
     viewer: Final = holder(scenario, "mcp.toolset.read")
     writer: Final = holder(scenario, "mcp.toolset.write", "mcp.toolset.read")
     body: Final = {"toolset_name": unique("set"), "tools": [{"server_id": server_id, "tool_name": "add"}]}
     path: Final = "/v1/mcp/toolset"
     assert scenario.gateway.request("POST", path, body, key=viewer.key).status_code == 403
+    conflict: Final = scenario.gateway.request("POST", path, {**body, "toolset_name": group}, key=writer.key)
+    assert conflict.status_code == 409, conflict.text
     created: Final = scenario.gateway.request("POST", path, body, key=writer.key)
     assert created.status_code == 201, created.text
     toolset_id: Final = created.json()["toolset_id"]
     assert toolset_id in scenario.gateway.request("GET", path, key=viewer.key).text
     assert toolset_id not in scenario.gateway.request("GET", path, key=person(scenario).key).text
+    shadow: Final = {"toolset_id": toolset_id, "toolset_name": group}
+    assert scenario.gateway.request("PUT", path, shadow, key=writer.key).status_code == 409
     renamed: Final = scenario.gateway.request(
         "PUT", path, {"toolset_id": toolset_id, "description": "d"}, key=writer.key
     )
@@ -358,6 +379,8 @@ def test_an_auditor_finds_who_changed_a_server_and_no_other_tables(scenario: Sce
         return [row for row in page.json()["audit_logs"] if row["action"] == "updated"]
 
     (change,) = eventually(updates, lambda found: len(found) == 1)
+    for params in ({"changed_by_api_key": secret}, {"sort_by": "changed_by_api_key"}):
+        assert scenario.gateway.request("GET", "/audit", params=params, key=auditor.key).status_code == 403
     assert (change["changed_by"], change["updated_values"]["changed_fields"]) == (admin.user_id, ["rpm"])
     assert (change["before_value"].get("rpm"), change["updated_values"]["rpm"]) == (None, 60)
 
