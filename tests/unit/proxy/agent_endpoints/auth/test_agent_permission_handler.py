@@ -579,8 +579,9 @@ class TestAgentRequestHandler:
             )
         } == {"alpha", "beta"}
 
-    async def test_disabling_proposals_keeps_previously_deployed_team_agents_visible(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("default_deny", [False, True])
+    async def test_disabling_proposals_preserves_team_agent_visibility(
+        self, monkeypatch: pytest.MonkeyPatch, default_deny: bool
     ) -> None:
         from litellm.proxy import proxy_server
 
@@ -594,9 +595,10 @@ class TestAgentRequestHandler:
             return UnrestrictedAgentAccess()
 
         for enabled in (True, False):
-            monkeypatch.setattr(proxy_server, "general_settings", {"enable_change_requests": enabled})
+            settings: Final = {"enable_change_requests": enabled, "agent_access_default_deny": default_deny}
+            monkeypatch.setattr(proxy_server, "general_settings", settings)
             listed: Final = await accessible_agents(member, registry.get_agent_list(), unrestricted, _single_context)
-            assert [agent.agent_name for agent in listed] == ["deployed"]
+            assert [agent.agent_name for agent in listed] == ([] if default_deny else ["deployed"])
 
     async def test_accessible_agents_lists_only_granted_agents(self):
         """A grant for one agent lists that agent and hides the ungranted one."""
@@ -611,10 +613,20 @@ class TestAgentRequestHandler:
         listed: Final = await accessible_agents(granted_user, registry.get_agent_list(), alpha_only, _single_context)
         assert [agent.agent_name for agent in listed] == ["alpha"]
 
-    async def test_accessible_agents_resolves_dashboard_session_through_real_teams_and_user(self):
+    @pytest.mark.parametrize("enabled", [False, True])
+    @pytest.mark.parametrize("failure", [None, RuntimeError("revision table missing"), ConnectionError("offline")])
+    async def test_accessible_agents_resolves_dashboard_session_through_real_teams_and_user(
+        self, monkeypatch: pytest.MonkeyPatch, enabled: bool, failure: Exception | None
+    ) -> None:
         """LIT-6862: a dashboard session carries the shared litellm-dashboard team id, which holds no
         grants. Listing must union the grants of the user's real teams and of the user row instead
         of treating the session as ungranted or as unrestricted."""
+        from litellm.proxy import proxy_server
+
+        database: Final = AsyncMock()
+        database.writer_db.query_raw.side_effect = failure
+        monkeypatch.setattr(proxy_server, "prisma_client", database if failure is not None else None)
+        monkeypatch.setattr(proxy_server, "general_settings", {"enable_change_requests": enabled})
         registry: Final = _registry_with("alpha", "beta", "gamma")
         session: Final = UserAPIKeyAuth(
             api_key="session-key",

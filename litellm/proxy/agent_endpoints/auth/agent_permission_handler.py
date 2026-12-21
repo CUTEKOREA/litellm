@@ -837,18 +837,19 @@ async def _team_creations(team_ids: tuple[str, ...], user_id: str | None) -> fro
         return frozenset()
     # A team's first explicit allowlist would revoke its access to every other agent.
     # Its deployed creation already records the team and its generation atomically.
-    rows: Final = await prisma_client.writer_db.query_raw(
-        """SELECT r.resource_id
+    query: Final = """SELECT r.resource_id
              FROM "LiteLLM_AgentRevision" r JOIN "LiteLLM_TeamTable" t
                ON t.team_id = r.team_id AND t.created_at AT TIME ZONE 'UTC' = r.team_created_at
              LEFT JOIN "LiteLLM_ObjectPermissionTable" p ON t.object_permission_id = p.object_permission_id
             WHERE r.team_id = ANY($1::text[]) AND r.kind = 'proposal_create' AND r.status = 'deployed'
               AND NOT t.blocked AND t.members_with_roles @> jsonb_build_array(jsonb_build_object('user_id', $2::text))
               AND COALESCE(cardinality(t.access_group_ids), 0) = 0
-              AND COALESCE(cardinality(p.agents), 0) = 0 AND COALESCE(cardinality(p.agent_access_groups), 0) = 0""",
-        list(team_ids),
-        user_id,
-    )
+              AND COALESCE(cardinality(p.agents), 0) = 0 AND COALESCE(cardinality(p.agent_access_groups), 0) = 0"""
+    try:
+        rows: Final = await prisma_client.writer_db.query_raw(query, list(team_ids), user_id)
+    except Exception as exc:  # noqa: BLE001  # an unavailable revision store grants no additional agents
+        verbose_logger.warning("Cannot list agents from team revision history (%s)", type(exc).__name__)
+        return frozenset()
     return frozenset(str(row["resource_id"]) for row in rows)
 
 
