@@ -1601,7 +1601,9 @@ describe("MCPServerEdit (OAuth token persistence on save)", () => {
     const props = { accessToken: "access-token", userID: "user-1", onCancel: vi.fn(), onSuccess: vi.fn() };
     render(<MCPServerEdit {...props} mcpServer={server} availableAccessGroups={[]} />);
     editRpm();
-    const buttons = screen.getAllByRole("button", { name: "Save Changes" });
+    const buttons = screen
+      .getAllByRole("button", { hidden: true })
+      .filter((button) => button.textContent?.trim() === "Save Changes");
     expect(buttons).toHaveLength(2);
     fireEvent.click(buttons[0]);
     await waitFor(() => expect(networking.updateMCPServer).toHaveBeenCalledTimes(1));
