@@ -74,14 +74,17 @@ export const editableGroups = (managesEverything: boolean, permissions: Permissi
         ),
       );
 
-export const mcpPageAccess = (role: string | null, permissions: Permissions) => {
-  const userRole = role ?? "";
+export const mcpPageAccess = (role: string | null, permissions: Permissions, isViewOnly = false) => {
+  const sessionRole = role ?? "";
+  const userRole = isViewOnly && isProxyAdminRole(sessionRole) ? "Admin Viewer" : sessionRole;
   const isAdmin = isAdminRole(userRole);
+  const isFullAdmin = isProxyAdminRole(userRole);
   return {
     isAdmin,
+    isFullAdmin,
     canViewLiveConnections: isProxyAdminTierRole(userRole),
     canReadServers: isAdmin || hasPermission(permissions, "mcp.server.read"),
-    canAddServer: isAdmin || hasPermission(permissions, "mcp.server.create"),
+    canAddServer: isFullAdmin || hasPermission(permissions, "mcp.server.create"),
     canWriteToolsets: isProxyAdminRole(userRole) || hasPermission(permissions, "mcp.toolset.write"),
   } as const;
 };
@@ -90,7 +93,7 @@ export type McpPageAccess = ReturnType<typeof mcpPageAccess>;
 
 // A submission keeps every choice, since a proxy admin reviews it.
 export const groupsForNewServer = ({
-  isAdmin,
+  isFullAdmin,
   canAddServer,
-}: Pick<McpPageAccess, "isAdmin" | "canAddServer">): ReadonlySet<EditGroup> =>
-  canAddServer && !isAdmin ? ROLE_GROUPS : EVERY_GROUP;
+}: Pick<McpPageAccess, "isFullAdmin" | "canAddServer">): ReadonlySet<EditGroup> =>
+  canAddServer && !isFullAdmin ? ROLE_GROUPS : EVERY_GROUP;

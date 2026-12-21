@@ -926,6 +926,7 @@ const CreateServerForm: React.FC<CreateMCPServerProps> = ({
                           authType={authType}
                           dcrBridgeInitialChecked
                           oauthFlow={{
+                            forReview: !addsDirectly,
                             startOAuthFlow,
                             status: oauthStatus,
                             error: oauthError,
@@ -967,6 +968,7 @@ const CreateServerForm: React.FC<CreateMCPServerProps> = ({
                             initialFlowType={OAUTH_FLOW.INTERACTIVE}
                             docsUrl={oauthDocsUrl}
                             oauthFlow={{
+                              forReview: !addsDirectly,
                               startOAuthFlow,
                               status: oauthStatus,
                               error: oauthError,

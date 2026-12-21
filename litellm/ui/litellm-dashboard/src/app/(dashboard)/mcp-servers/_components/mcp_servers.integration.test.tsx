@@ -116,7 +116,7 @@ const editForm = () => screen.queryByRole("form", { name: "Edit MCP server" });
 
 const renderPage = (
   searchParams: string,
-  props: Partial<typeof urlProps> = {},
+  props: Partial<React.ComponentProps<typeof MCPServers>> = {},
   { keepMountWrites = false }: { keepMountWrites?: boolean } = {},
 ) => {
   const onUrlUpdate = vi.fn<OnUrlUpdateFunction>();
@@ -499,6 +499,27 @@ describe("MCPServers for a person with roles", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it.each(["Admin", "Internal Viewer"])(
+    "enables delegated server actions for a viewer labeled %s",
+    async (userRole) => {
+      holding("mcp.server.create", "mcp.server.delete");
+      renderPage("", { userRole, isViewOnly: true });
+
+      await waitFor(() => expect(screen.getByRole("button", { name: /Add New MCP Server/ })).toBeEnabled());
+      expect(screen.getByRole("button", { name: "Import from JSON" })).toBeEnabled();
+      await userEvent.click((await screen.findAllByRole("button", { name: "Server actions" }))[0]);
+      expect(await screen.findByRole("menuitem", { name: "Delete" })).toBeEnabled();
+    },
+  );
+
+  it("lets an admin viewer with a toolset grant change toolsets without adding servers", async () => {
+    holding("mcp.toolset.write");
+    renderPage("?tab=toolsets", { userRole: "Admin", isViewOnly: true });
+
+    expect(await screen.findByRole("button", { name: "New Toolset" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /Add New MCP Server/ })).not.toBeInTheDocument();
   });
 
   it("waits for permissions before allowing server submission", async () => {
