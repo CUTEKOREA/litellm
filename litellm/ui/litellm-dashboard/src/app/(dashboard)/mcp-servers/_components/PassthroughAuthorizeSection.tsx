@@ -11,6 +11,7 @@ import { McpFormField as MountedFormField } from "./McpFormField";
 import { tagsControl, textControl } from "./mcpFieldRules";
 import { credentialAuthClass, isClientForwardedTokenMode } from "@/components/mcp_tools/types";
 import { ControlPlaneActionTooltip } from "@/components/ControlPlaneShared";
+import { useCanEdit } from "./LockableSection";
 import { useControlPlane } from "@/contexts/ControlPlaneContext";
 
 interface PassthroughOAuthFlow {
@@ -60,7 +61,9 @@ export default function PassthroughAuthorizeSection({
   appMayNotMatchUpstream?: boolean;
 }) {
   const { t } = useTranslation();
-  const unavailableReason = useControlPlane() ? t("controlPlane.actionUnavailable") : undefined;
+  const canManageSecrets = useCanEdit("proxy_admin");
+  const roleRestriction = canManageSecrets ? undefined : t("mcpServers.serverEdit.oauthAdmin");
+  const unavailableReason = useControlPlane() ? t("controlPlane.actionUnavailable") : roleRestriction;
   if (!isClientForwardedTokenMode(authType)) return null;
   const authorizeButtonLabels: Record<string, string> = {
     authorizing: t("mcpServers.passthroughAuthorizeSection.authorize.authorizing"),

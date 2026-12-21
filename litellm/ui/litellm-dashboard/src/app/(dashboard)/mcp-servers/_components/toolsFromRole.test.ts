@@ -43,7 +43,7 @@ describe("orToolsFromRole", () => {
     expect((await orToolsFromRole(LISTED, options)).tools).toEqual([{ name: "seen_by_role" }]);
 
     fetchMock.mockResolvedValue(Response.json({ detail: { error: "The MCP server is down" } }, { status: 502 }));
-    expect(await orToolsFromRole(LISTED, options)).toBe(LISTED);
+    expect(await orToolsFromRole(LISTED, options)).toMatchObject({ tools: [], error: "unexpected_error", status: 502 });
   });
 
   it("passes on the headers the server needs from the person", async () => {

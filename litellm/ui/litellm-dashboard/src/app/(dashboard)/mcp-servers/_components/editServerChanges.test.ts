@@ -1,3 +1,4 @@
+import { type EditGroup } from "./mcpAccess";
 import { describe, expect, it } from "vitest";
 
 import { changesToSend, withStoredFlags } from "./editServerChanges";
@@ -67,18 +68,6 @@ describe("changesToSend", () => {
     expect(changesToSend(next, saved)).toEqual({ server_id: "srv", auth_type: "oauth2", credentials });
   });
 
-  it("sends the address with a new transport", () => {
-    const next = edited({ transport: "sse" });
-    expect(changesToSend(next, SAVED)).toMatchObject({ transport: "sse", url: "https://mcp.example.com" });
-  });
-
-  it("clears a proxy admin's sign-in settings with a new transport, since both payloads already leave them out", () => {
-    const cleared = { delegate_auth_to_upstream: false, issuer: null, token_url: null };
-    const saved = edited(cleared);
-    const next = edited({ ...cleared, transport: "stdio" });
-    expect(changesToSend(next, saved)).toMatchObject({ transport: "stdio", ...cleared });
-  });
-
   it.each([
     ["command", "uvx"],
     ["args", ["-y", "other"]],
@@ -87,13 +76,6 @@ describe("changesToSend", () => {
     const next = edited({ ...program, [field]: value });
     const expected = { server_id: "srv", ...program, [field]: value };
     expect(changesToSend(next, edited(program))).toEqual(expected);
-  });
-
-  it("says the allowlist is on when it is emptied, since an empty one alone opens every tool", () => {
-    const mcp_info = { ...SAVED.mcp_info, tool_allowlist_enforced: true };
-    const saved = edited({ mcp_info, allowed_tools: ["alpha"] });
-    const next = edited({ mcp_info, allowed_tools: [] });
-    expect(changesToSend(next, saved)).toEqual({ server_id: "srv", allowed_tools: [], mcp_info });
   });
 
   it("does not recreate a removed cost or lose an explicit logo clear on refresh", () => {
@@ -149,5 +131,53 @@ describe("changesToSend", () => {
   it("sends a proxy admin's info whole, because theirs replaces what is stored", () => {
     const mcp_info = { ...SAVED.mcp_info, logo_url: "/new.png" };
     expect(changesToSend(edited({ mcp_info }), SAVED)).toEqual({ server_id: "srv", mcp_info });
+  });
+
+  const groups = (...names: EditGroup[]) => new Set(names);
+  it("leaves out a change the person may not make", () => {
+    const next = edited({ rpm: 60, url: "https://other.example.com" });
+    expect(changesToSend(next, SAVED, undefined, groups("limits"))).toEqual({ server_id: "srv", rpm: 60 });
+    expect(changesToSend(next, SAVED, undefined, groups("metadata"))).toBeNull();
+  });
+  it("sends the address with a new transport only for someone who sees the whole address", () => {
+    const next = edited({ transport: "sse" });
+    expect(changesToSend(next, SAVED)).toMatchObject({ transport: "sse", url: "https://mcp.example.com" });
+    expect(changesToSend(next, SAVED, undefined, groups("connection"))).toEqual({ server_id: "srv", transport: "sse" });
+  });
+  it("clears a proxy admin's sign-in settings with a new transport, since both payloads already leave them out", () => {
+    const cleared = { delegate_auth_to_upstream: false, issuer: null, token_url: null };
+    const saved = edited(cleared);
+    const next = edited({ ...cleared, transport: "stdio" });
+    expect(changesToSend(next, saved)).toMatchObject({ transport: "stdio", ...cleared });
+    expect(changesToSend(next, saved, undefined, groups("connection"))).toEqual({
+      server_id: "srv",
+      transport: "stdio",
+    });
+  });
+  it("says the allowlist is on when it is emptied, since an empty one alone opens every tool", () => {
+    const mcp_info = { ...SAVED.mcp_info, tool_allowlist_enforced: true };
+    const saved = edited({ mcp_info, allowed_tools: ["alpha"] });
+    const next = edited({ mcp_info, allowed_tools: [] });
+    expect(changesToSend(next, saved)).toEqual({ server_id: "srv", allowed_tools: [], mcp_info });
+    expect(changesToSend(next, saved, undefined, groups("connection"))).toEqual({
+      server_id: "srv",
+      allowed_tools: [],
+      mcp_info: { tool_allowlist_enforced: true },
+    });
+  });
+  it("sends a role's changed info keys alone, and a removed one as null", () => {
+    const next = edited({ mcp_info: { ...SAVED.mcp_info, logo_url: undefined } });
+    expect(changesToSend(next, SAVED, undefined, groups("metadata"))).toEqual({
+      server_id: "srv",
+      mcp_info: { logo_url: null },
+    });
+  });
+  it("does not send unseen credentials when a role changes authentication", () => {
+    const next = edited({ auth_type: "none", credentials: {} });
+    const before = edited({ credentials: {} });
+    expect(changesToSend(next, before, undefined, groups("connection"))).toStrictEqual({
+      server_id: "srv",
+      auth_type: "none",
+    });
   });
 });

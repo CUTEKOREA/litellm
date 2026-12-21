@@ -33,6 +33,7 @@ const GROUP_FIELDS: Readonly<Record<Exclude<EditGroup, "connection">, readonly s
   metadata: ["description", "tool_name_to_description"],
   proxy_admin: [
     "spec_path",
+    "needs_oauth_client",
     "command",
     "args",
     "env",

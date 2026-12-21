@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { useRoles, useSaveRole, type PermissionOption, type Role } from "@/app/(dashboard)/hooks/roles/useRoles";
-import { Alert, AlertAction, AlertDescription } from "@/components/shared/Alert";
+import { Alert, AlertDescription } from "@/components/shared/Alert";
 import { FormField } from "@/components/shared/form/FormField";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -84,8 +84,9 @@ interface RoleEditorProps {
 export const RoleEditor = ({ role, options, onClose }: RoleEditorProps) => {
   const { t } = useTranslation();
   const [loaded, setLoaded] = useState(role);
-  const { refetch } = useRoles();
+  const { refetch, isFetching } = useRoles();
   const save = useSaveRole();
+  const busy = save.isPending || isFetching;
   const unknown = loaded?.unknown_permissions ?? [];
   const schema = z.object({
     name: z.string().trim().min(1, t("users.roles.editor.nameRequired")).max(MAX_NAME_LENGTH),
@@ -112,6 +113,7 @@ export const RoleEditor = ({ role, options, onClose }: RoleEditorProps) => {
   };
 
   const submit = form.handleSubmit((values) => {
+    if (busy) return;
     // Permissions from a newer release are not listed, so they are carried over rather than dropped.
     const fields = { ...values, permissions: [...values.permissions, ...unknown] };
     const editing = loaded === null ? undefined : { roleId: loaded.role_id, version: loaded.version ?? 0 };
@@ -127,8 +129,11 @@ export const RoleEditor = ({ role, options, onClose }: RoleEditorProps) => {
   });
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+    <Dialog open onOpenChange={(open) => !open && !save.isPending && onClose()}>
+      <DialogContent
+        showCloseButton={!save.isPending}
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl"
+      >
         <DialogHeader>
           <DialogTitle>
             {t(loaded === null ? "users.roles.editor.createTitle" : "users.roles.editor.editTitle")}
@@ -137,14 +142,16 @@ export const RoleEditor = ({ role, options, onClose }: RoleEditorProps) => {
         <form onSubmit={(event) => void submit(event)} className="space-y-4">
           {save.error && (
             <Alert variant="error">
-              <AlertDescription>{save.error.message}</AlertDescription>
-              {isStale(save.error) && (
-                <AlertAction>
-                  <Button type="button" size="sm" variant="outline" onClick={() => void reload()}>
-                    {t("users.roles.editor.reload")}
-                  </Button>
-                </AlertAction>
-              )}
+              <AlertDescription>
+                {save.error.message}
+                {isStale(save.error) && (
+                  <div className="mt-2">
+                    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void reload()}>
+                      {t("users.roles.editor.reload")}
+                    </Button>
+                  </div>
+                )}
+              </AlertDescription>
             </Alert>
           )}
           <FieldGroup>
@@ -173,10 +180,10 @@ export const RoleEditor = ({ role, options, onClose }: RoleEditorProps) => {
             </FormField>
           </FieldGroup>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={onClose} disabled={save.isPending}>
               {t("users.roles.editor.cancel")}
             </Button>
-            <Button type="submit" disabled={save.isPending} aria-busy={save.isPending}>
+            <Button type="submit" disabled={busy} aria-busy={save.isPending}>
               {t("users.roles.editor.save")}
             </Button>
           </DialogFooter>

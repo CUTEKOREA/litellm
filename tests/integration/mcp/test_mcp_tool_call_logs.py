@@ -87,6 +87,8 @@ def test_filters_narrow_the_page(scenario: Scenario) -> None:
     auditor: Final = person(scenario, "mcp-auditor")
     server: Final = unique("srv")
     failed: Final = _store(scenario, server, 0, status="failure")
+    discovery: Final = _store(scenario, server, 2, tool="list")
+    write_rows("""UPDATE "LiteLLM_SpendLogs" SET call_type = 'list_mcp_tools' WHERE request_id = %s""", (discovery,))
     other: Final = _store(scenario, server, 1, tool="multiply")
     window: Final = _window(end=MOMENT + timedelta(hours=1))
 
