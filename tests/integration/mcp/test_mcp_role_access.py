@@ -156,6 +156,7 @@ def test_creating_a_server_shows_its_creator_the_role_view(scenario: Scenario) -
         key=creator.key,
     )
     assert (created.status_code, canary in created.text) == (201, False), created.text
+    assert created.json()["server_name"] is None
     scenario.cleanups.callback(scenario.gateway.request, "DELETE", f"/v1/mcp/server/{created.json()['server_id']}")
     assert _stored(created.json()["server_id"])["url"].endswith(canary)
 
@@ -275,6 +276,8 @@ def test_an_auditor_finds_who_changed_a_server_and_no_other_tables(scenario: Sce
         return [row for row in page.json()["audit_logs"] if row["action"] == "updated"]
 
     (change,) = eventually(updates, lambda found: len(found) == 1)
+    for params in ({"changed_by_api_key": secret}, {"sort_by": "changed_by_api_key"}):
+        assert scenario.gateway.request("GET", "/audit", params=params, key=auditor.key).status_code == 403
     assert (change["changed_by"], change["updated_values"]["changed_fields"]) == (admin.user_id, ["rpm"])
     assert (change["before_value"].get("rpm"), change["updated_values"]["rpm"]) == (None, 60)
 
