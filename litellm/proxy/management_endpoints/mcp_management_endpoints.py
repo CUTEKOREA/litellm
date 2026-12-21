@@ -4013,17 +4013,18 @@ if MCP_AVAILABLE:
     ):
         """Return toolsets the calling key is allowed to access."""
         prisma_client: Final = get_prisma_client_or_throw("Database not connected. Connect a database to your proxy")
-        if not _is_restricted_virtual_key_request(user_api_key_dict) and await roles.holds(Permission.MCP_TOOLSET_READ):
+        admin_view: Final = user_api_key_has_admin_view(user_api_key_dict)
+        op: Final = user_api_key_dict.object_permission if admin_view else None
+        admin_ids: Final = op.mcp_toolsets if op is not None else None
+        if admin_view and not admin_ids:
             return await list_mcp_toolsets(prisma_client)
-        if user_api_key_has_admin_view(user_api_key_dict):
-            op: Final = user_api_key_dict.object_permission
-            if op is None or not op.mcp_toolsets:
-                return await list_mcp_toolsets(prisma_client)
-            return await list_mcp_toolsets(prisma_client, toolset_ids=op.mcp_toolsets)
-        granted: Final = await granted_toolset_ids(user_api_key_dict)
+        granted: Final = admin_ids if admin_view else sorted(await granted_toolset_ids(user_api_key_dict))
+        restricted: Final = _is_restricted_virtual_key_request(user_api_key_dict)
+        if not restricted and Permission.MCP_TOOLSET_READ in await _supplemental_view(roles):
+            return await list_mcp_toolsets(prisma_client)
         if not granted:
             return []
-        return await list_mcp_toolsets(prisma_client, toolset_ids=sorted(granted))
+        return await list_mcp_toolsets(prisma_client, toolset_ids=granted)
 
     @router.get(
         "/toolset/{toolset_id}",
