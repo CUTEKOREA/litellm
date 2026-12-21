@@ -18,7 +18,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterable, M
 from copy import copy
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Final, Literal, NoReturn, Protocol
+from typing import TYPE_CHECKING, Final, Literal, NamedTuple, NoReturn, Protocol
 
 import httpx
 from fastapi import FastAPI, HTTPException
@@ -2266,7 +2266,17 @@ if MCP_AVAILABLE:
                             )
                         },
                     )
-                upstream_status, upstream_www_authenticate = await _probe_upstream_auth(server.url or "", "")
+                _, caller_headers = operations._prepare_mcp_server_headers(
+                    server=server,
+                    mcp_server_auth_headers=None,
+                    mcp_auth_header=None,
+                    oauth2_headers=None,
+                    raw_headers=dict(raw_headers) if raw_headers is not None else None,
+                    user_api_key_auth=user_api_key_auth,
+                )
+                upstream_status, upstream_www_authenticate = await _probe_upstream_auth(
+                    server.url or "", "", caller_headers=caller_headers or types.MappingProxyType({})
+                )
                 if upstream_status == 401 and upstream_www_authenticate:
                     raise HTTPException(
                         status_code=401,
@@ -2302,11 +2312,21 @@ if MCP_AVAILABLE:
             return None
         return _get_authorization_header_from_scope(scope)
 
-    _probe_start_url: Final[contextvars.ContextVar[str]] = contextvars.ContextVar("_probe_start_url", default="")
+    class _Probe(NamedTuple):
+        start_url: str
+        caller_headers: Mapping[str, str]
+
+    _current_probe: Final[contextvars.ContextVar[_Probe]] = contextvars.ContextVar("_current_probe")
 
     async def _keep_probe_on_its_origin(request: httpx.Request) -> None:
-        if not redirect_keeps_origin(_probe_start_url.get(), str(request.url)):
+        probe: Final = _current_probe.get()
+        if redirect_keeps_origin(probe.start_url, str(request.url)):
+            return
+        if not should_follow_mcp_oauth_redirects():
             raise SSRFError("MCP auth probe redirects must stay on the server's origin")
+        # httpx drops only Authorization when a redirect changes origin
+        for name in probe.caller_headers:
+            request.headers.pop(name, None)
 
     def _probe_result(response: httpx.Response) -> tuple[int, str | None]:
         if response.is_redirect:
@@ -2317,6 +2337,8 @@ if MCP_AVAILABLE:
         url: str,
         auth_header: str,
         timeout: float = 5.0,
+        *,
+        caller_headers: Mapping[str, str] = types.MappingProxyType({}),
     ) -> tuple[int, str | None]:
         """JSON-RPC initialize-probe the upstream URL to check whether the token is accepted.
 
@@ -2329,14 +2351,10 @@ if MCP_AVAILABLE:
         ``httpx.HTTPStatusError`` separately so the 401/403 we want to surface
         is not swallowed by the broad fail-open ``except Exception`` below.
         """
-        # With URL checks on, redirects are followed only while they stay on the server's origin;
-        # a refused hop falls through to the fail-open path below.
-        origin_guard: Final = (
-            {} if should_follow_mcp_oauth_redirects() else {"event_hooks": {"request": [_keep_probe_on_its_origin]}}
-        )
+        # A redirect hop refused by the hook falls through to the fail-open path below.
         client: Final = get_async_httpx_client(
             llm_provider=httpxSpecialProvider.MCP,
-            params={"timeout": timeout, **origin_guard},
+            params={"timeout": timeout, "event_hooks": {"request": [_keep_probe_on_its_origin]}},
         )
         probe_payload: Final = {
             "jsonrpc": "2.0",
@@ -2354,8 +2372,9 @@ if MCP_AVAILABLE:
         probe_headers: Final = {
             "Accept": "application/json, text/event-stream",
             **({"Authorization": auth_header} if auth_header else {}),
+            **caller_headers,
         }
-        start_token: Final = _probe_start_url.set(url)
+        probe_token: Final = _current_probe.set(_Probe(url, caller_headers))
         try:
             resp: Final = await client.post(
                 url=url,
@@ -2373,7 +2392,7 @@ if MCP_AVAILABLE:
             verbose_logger.debug("_probe_upstream_auth: probe to %s failed (%s), allowing request through", url, exc)
             return 200, None
         finally:
-            _probe_start_url.reset(start_token)
+            _current_probe.reset(probe_token)
 
     async def _check_passthrough_upstream_auth(
         scope: Scope,
