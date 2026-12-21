@@ -1410,11 +1410,14 @@ async def _update_mcp_server_row(
     server_id: str,
     data_dict: Mapping[str, object],
     expected_updated_at: datetime | None = None,
+    snapshot_before: Callable[[LiteLLM_MCPServerTable | None], None] | None = None,
     stamp_oauth_urls: Callable[[MCPInfo | None, "prisma_db_models.LiteLLM_MCPServerTable"], MCPInfo | None]
     | None = None,
 ) -> "prisma_db_models.LiteLLM_MCPServerTable | McpServerWriteFailure | None":
     identifier_write: Final = any(field in data_dict for field in ("server_name", "alias"))
     protocol_write: Final = stamp_oauth_urls is not None or bool({"transport", "mcp_info"}.intersection(data_dict))
+
+    need_snapshot: Final = protocol_write or snapshot_before is not None
 
     def _stamped_data(stored: "prisma_db_models.LiteLLM_MCPServerTable") -> Mapping[str, object]:
         if stamp_oauth_urls is None:
@@ -1432,11 +1435,13 @@ async def _update_mcp_server_row(
     async def _update(
         table: "TableActions[prisma_db_models.LiteLLM_MCPServerTable]",
     ) -> "prisma_db_models.LiteLLM_MCPServerTable | None":
-        stored: Final = await table.find_unique(where={"server_id": server_id}) if protocol_write else None
-        if protocol_write and stored is None:
+        stored: Final = await table.find_unique(where={"server_id": server_id}) if need_snapshot else None
+        if need_snapshot and stored is None:
             return None
         update_data: Final = _stamped_data(stored) if stored is not None else data_dict
-        if stored is not None:
+        if stored is not None and snapshot_before:
+            snapshot_before(readable_mcp_server(stored))
+        if stored is not None and protocol_write:
             _validate_mcp_protocol_write(stored, update_data)
         if expected_updated_at is not None:
             changed: Final = await table.update_many(
@@ -1450,7 +1455,7 @@ async def _update_mcp_server_row(
 
     binding_write: Final = not _BINDING_FLOW_FIELDS.isdisjoint(data_dict)
 
-    plain_write: Final = not (identifier_write or protocol_write or binding_write)
+    plain_write: Final = not (identifier_write or need_snapshot or binding_write)
     if plain_write and expected_updated_at is None:
         return await _update(_mcp_server_table_actions(prisma_client))
     if "alias" in data_dict and not data_dict["alias"] and "server_name" not in data_dict:
@@ -1467,7 +1472,7 @@ async def _update_mcp_server_row(
             alias=None,
             exclude_server_id=server_id,
             write=_update,
-            lock_server_id=server_id if protocol_write or binding_write else None,
+            lock_server_id=server_id if need_snapshot or binding_write else None,
             validate_binding=binding_write,
         )
     return await _mcp_server_write_if_identifier_free(
@@ -1476,7 +1481,7 @@ async def _update_mcp_server_row(
         alias=_identifier_field(data_dict, "alias"),
         exclude_server_id=server_id,
         write=_update,
-        lock_server_id=server_id if protocol_write or binding_write else None,
+        lock_server_id=server_id if need_snapshot or binding_write else None,
         validate_binding=binding_write,
     )
 
@@ -1488,6 +1493,7 @@ async def update_mcp_server(
     fields_set: set[str] | None = None,
     expected_updated_at: datetime | None = None,
     *,
+    snapshot_before: Callable[[LiteLLM_MCPServerTable | None], None] | None = None,
     stamp_oauth_urls: bool = False,
 ) -> LiteLLM_MCPServerTable | McpServerWriteFailure | None:
     """
@@ -1655,6 +1661,7 @@ async def update_mcp_server(
         server_id=data.server_id,
         data_dict=data_dict,
         expected_updated_at=expected_updated_at,
+        snapshot_before=snapshot_before,
         stamp_oauth_urls=_stamp_oauth_urls if stamp_oauth_urls else None,
     )
 

@@ -24,6 +24,7 @@ import {
 } from "./mcpFieldRules";
 import { codeSamples } from "@/i18n/untranslated/codeSamples";
 import { ControlPlaneActionTooltip } from "@/components/ControlPlaneShared";
+import { useCanEdit } from "./LockableSection";
 import { useControlPlane } from "@/contexts/ControlPlaneContext";
 
 interface OAuthFlowStatus {
@@ -90,7 +91,9 @@ const OAuthFormFields: React.FC<OAuthFormFieldsProps> = ({
 }) => {
   const { t } = useTranslation();
   const oauthFlowItems = OAUTH_FLOW_ITEMS.map((item) => ({ value: item.value, label: t(item.labelKey) }));
-  const unavailableReason = useControlPlane() ? t("controlPlane.actionUnavailable") : undefined;
+  const canManageSecrets = useCanEdit("proxy_admin");
+  const roleRestriction = canManageSecrets ? undefined : t("mcpServers.serverEdit.oauthAdmin");
+  const unavailableReason = useControlPlane() ? t("controlPlane.actionUnavailable") : roleRestriction;
   const requiredWhenCreating = (message: string) =>
     isEditing ? undefined : { validate: { required: requiredRule(message) } };
 
@@ -112,7 +115,7 @@ const OAuthFormFields: React.FC<OAuthFormFieldsProps> = ({
               <SelectValue placeholder={t("mcpServers.oauthFormFields.flowType.placeholder")} />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={OAUTH_FLOW.M2M}>
+              <SelectItem value={OAUTH_FLOW.M2M} disabled={!canManageSecrets}>
                 <div>
                   <span className="font-medium">{t("mcpServers.oauthFormFields.flowType.m2m.label")}</span>
                   <span className="ml-2 text-xs text-muted-foreground">

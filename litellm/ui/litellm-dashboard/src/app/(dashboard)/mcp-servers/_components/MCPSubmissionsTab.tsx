@@ -560,6 +560,7 @@ export function MCPSubmissionsTab({ accessToken, userID, access }: MCPSubmission
   const [confirmAction, setConfirmAction] = useState<{
     serverId: string;
     serverName: string;
+    updatedAt?: string;
     action: "approve" | "reject";
     isCurrentlyActive?: boolean;
   } | null>(null);
@@ -638,7 +639,7 @@ export function MCPSubmissionsTab({ accessToken, userID, access }: MCPSubmission
   async function handleApprove(serverId: string, serverName: string) {
     if (!accessToken) return;
     try {
-      await approveMCPServer(accessToken, serverId);
+      await approveMCPServer(accessToken, serverId, confirmAction?.updatedAt);
       await fetchData();
       toast.success(t("mcpServers.submissionsTab.toasts.approved", { serverName }));
     } catch (error) {
@@ -651,7 +652,7 @@ export function MCPSubmissionsTab({ accessToken, userID, access }: MCPSubmission
   async function handleReject(serverId: string, serverName: string, reviewNotes?: string) {
     if (!accessToken) return;
     try {
-      await rejectMCPServer(accessToken, serverId, reviewNotes);
+      await rejectMCPServer(accessToken, serverId, reviewNotes, confirmAction?.updatedAt);
       await fetchData();
       toast.success(t("mcpServers.submissionsTab.toasts.rejected", { serverName }));
     } catch (error) {
@@ -732,6 +733,7 @@ export function MCPSubmissionsTab({ accessToken, userID, access }: MCPSubmission
               onApprove={() =>
                 setConfirmAction({
                   serverId: server.server_id,
+                  updatedAt: access.isAdmin ? undefined : server.updated_at,
                   serverName: server.alias ?? server.server_name ?? server.server_id,
                   action: "approve",
                 })
@@ -739,6 +741,7 @@ export function MCPSubmissionsTab({ accessToken, userID, access }: MCPSubmission
               onReject={() => {
                 const rejectAction: NonNullable<typeof confirmAction> = {
                   serverId: server.server_id,
+                  updatedAt: access.isAdmin ? undefined : server.updated_at,
                   serverName: server.alias ?? server.server_name ?? server.server_id,
                   action: "reject",
                   isCurrentlyActive: server.approval_status === "active",

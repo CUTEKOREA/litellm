@@ -231,7 +231,7 @@ describe("MCPServerView", () => {
   });
 
   it("does not open the editor for a view-only admin", async () => {
-    renderView({}, { isViewOnly: true, isEditing: true });
+    renderView({}, { isViewOnly: true, isEditing: true, permissions: ["mcp.server.limits.update"] });
     await userEvent.click(screen.getByRole("tab", { name: "Settings" }));
     expect(screen.getByRole("button", { name: "Edit Settings" })).toBeDisabled();
     expect(screen.queryByText("edit form")).not.toBeInTheDocument();

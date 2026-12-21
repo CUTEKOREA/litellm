@@ -14143,6 +14143,8 @@
         "cancel": "Cancel",
         "save": "Save Changes"
       },
+      "oauthAdmin": "A proxy admin must authorize the temporary server. Save the server before signing in.",
+      "authChangeWarning": "Changing the authentication method can clear stored credentials. Confirm the new settings before saving.",
       "roleNotice": "Your role lets you change some of these settings. The rest are greyed out."
     },
     "oauthFormFields": {

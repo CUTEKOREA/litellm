@@ -75,11 +75,14 @@ def test_a_reader_sees_every_guardrail_without_its_settings(scenario: Scenario) 
     assert scenario.gateway.request("DELETE", f"/guardrails/{guardrail_id}", key=reader.key).status_code in (401, 403)
 
 
-def test_another_teams_malformed_guardrail_never_breaks_the_list(scenario: Scenario) -> None:
+@pytest.mark.parametrize("malformed_setting", [{"default_on": "maybe"}, {"mode": 4}])
+def test_another_teams_malformed_guardrail_never_breaks_the_list(
+    scenario: Scenario, malformed_setting: dict[str, object]
+) -> None:
     team_id: Final = scenario.team()
     member_id: Final = scenario.member(team_id)
     member: Final = Person(member_id, scenario.key(user_id=member_id, team_id=team_id))
-    malformed: Final = _submit(scenario, team_id, member, default_on="maybe")
+    malformed: Final = _submit(scenario, team_id, member, **malformed_setting)
     approved: Final = scenario.gateway.request("POST", f"/guardrails/submissions/{malformed}/approve")
     assert approved.status_code == 200, approved.text
     reader: Final = holder(scenario, "guardrail.read")
@@ -107,6 +110,36 @@ def test_a_reader_sees_who_submitted_a_guardrail_but_not_their_email(scenario: S
     shown: Final = scenario.gateway.request("GET", path, key=holder(scenario, "guardrail.read").key)
     assert (shown.status_code, shown.json()["submitted_by_user_id"]) == (200, member_id), shown.text
     assert email not in shown.text
+
+
+def test_searching_another_teams_submission_matches_only_visible_text(scenario: Scenario) -> None:
+    team_id: Final = scenario.team()
+    member_id: Final = scenario.member(team_id)
+    submitted: Final = _submit(scenario, team_id, Person(member_id, scenario.key(user_id=member_id, team_id=team_id)))
+    visible, hidden = unique(), unique()
+    write_rows(
+        """UPDATE "LiteLLM_GuardrailsTable"
+        SET guardrail_info = to_jsonb(jsonb_build_object('description', %s::text, 'submitted_by_email', %s::text)::text)
+        WHERE guardrail_id = %s""",
+        (visible, hidden, submitted),
+    )
+    reader: Final = holder(scenario, "guardrail.read")
+
+    def matches(term: str) -> list[str]:
+        results: Final = scenario.gateway.request("GET", f"/guardrails/submissions?search={term}", key=reader.key)
+        assert results.status_code == 200, results.text
+        return [item["guardrail_id"] for item in results.json()["submissions"]]
+
+    assert matches(visible.upper()) == [submitted]
+    assert matches(hidden) == []
+
+
+def test_a_role_cannot_open_a_global_guardrail_as_a_team_submission(scenario: Scenario) -> None:
+    guardrail_id: Final = _existing(scenario)
+    reviewer: Final = holder(scenario, "guardrail.read", "guardrail.approve")
+    path: Final = f"/guardrails/submissions/{guardrail_id}"
+    assert scenario.gateway.request("GET", path, key=reviewer.key).status_code == 403
+    assert scenario.gateway.request("GET", path).status_code == 200
 
 
 @pytest.mark.parametrize("path", ["/guardrails/apply_guardrail", "/apply_guardrail"])
