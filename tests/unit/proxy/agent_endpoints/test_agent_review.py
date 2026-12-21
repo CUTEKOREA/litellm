@@ -134,6 +134,17 @@ def test_a_review_names_hidden_changes_headers_and_destinations() -> None:
     }
 
 
+@pytest.mark.parametrize("before", ({}, {"custom_inputs": {"options": "old"}}))
+def test_a_suggestion_resubmits_an_empty_mapping_even_when_it_replaces_a_value(before: dict[str, object]) -> None:
+    base: Final = agent(litellm_params=before)
+    change: Final = {"litellm_params": {"custom_inputs": {"options": {}}, "extra_body": {}, "extra_headers": {}}}
+    proposed: Final = edited(base, change)
+    assert isinstance(proposed, AgentSnapshot)
+    suggestion: Final = json.loads(canonical_json_bytes(suggested_change(base, proposed)))
+    assert suggestion == change
+    assert edited(base, suggestion) == proposed
+
+
 def test_a_suggestion_resubmits_to_the_same_visible_change() -> None:
     base: Final = agent(agent_card_params=card(), litellm_params={"model": "m", "timeout": 5, "api_key": "k"})
     change: Final = {

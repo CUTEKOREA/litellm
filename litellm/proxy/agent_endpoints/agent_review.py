@@ -180,7 +180,14 @@ def suggested_change(base: AgentSnapshot | None, proposed: AgentSnapshot) -> Fro
         if leaf is None:
             # Removing a secret shows nothing of it.
             return is_public(path) or path[0] == "static_headers" or (path[0] == "litellm_params" and listed(path))
-        if not is_public(path) or leaf.hides_something:
+        if not is_public(path):
+            return (
+                leaf.value == {}
+                and path[0] == "litellm_params"
+                and len(path) > 1
+                and PARAMS.get(path[1]) in ("values", "headers")
+            )
+        if leaf.hides_something:
             return False
         # A new agent has every column, used or not. Inside a card, even an empty object may be required.
         unused: Final = leaf.value is None or (len(path) == 1 and leaf.value == {})
