@@ -65,6 +65,7 @@ def _build_request(
     method: str = "POST",
     json_body: Optional[Any] = None,
     body: Optional[bytes] = None,
+    client_ip: str | None = None,
 ) -> Request:
     headers = headers or {}
     if json_body is not None:
@@ -80,6 +81,7 @@ def _build_request(
         "method": method,
         "path": path,
         "headers": raw_headers,
+        "client": (client_ip, 0) if client_ip else None,
     }
 
     state = {"sent": False}
@@ -5372,18 +5374,16 @@ async def test_a_management_listing_keeps_the_upstreams_status_and_hides_its_tex
 
 @pytest.mark.asyncio
 async def test_an_internal_servers_tools_are_not_listed_for_an_outside_address(monkeypatch: pytest.MonkeyPatch) -> None:
-    from litellm.proxy.auth.ip_address_utils import IPAddressUtils
     from litellm.proxy.management_endpoints import mcp_management_endpoints
 
     upstream: Final = ProfileUpstream()
     manager: Final = profile_manager(tickets_server(overrides={"available_on_public_internet": False}), upstream)
     install_profile_manager(monkeypatch, manager)
     monkeypatch.setattr(mcp_management_endpoints, "global_mcp_server_manager", manager)
-    monkeypatch.setattr(IPAddressUtils, "get_mcp_client_ip", lambda *_, **__: "203.0.113.7")
 
     with pytest.raises(HTTPException) as refused:
         await mcp_management_endpoints.fetch_mcp_server_tools(
-            request=_build_request(),
+            request=_build_request(client_ip="203.0.113.7"),
             server_id="tickets",
             user_api_key_dict=UserAPIKeyAuth(user_id="admin", user_role="proxy_admin"),
         )

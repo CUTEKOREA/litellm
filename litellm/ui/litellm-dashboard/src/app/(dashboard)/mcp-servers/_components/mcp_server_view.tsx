@@ -74,7 +74,7 @@ export const MCPServerView: React.FC<MCPServerViewProps> = ({
   const controlPlane = useControlPlane();
   const queryClient = useQueryClient();
   const editable = editableGroups(isProxyAdmin && !isViewOnly, permissions);
-  const canEdit = editable.size > 0 && !mcpServer.is_config;
+  const canEdit = !isViewOnly && editable.size > 0 && !mcpServer.is_config;
   const canViewSettings = isProxyAdmin || editable.size > 0 || hasPermission(permissions, "mcp.server.config.read");
   const [editing, setEditing] = useState(() => isEditing || isReturningFromEditOAuth(mcpServer.server_id));
   const [showFullUrl, setShowFullUrl] = useState(false);

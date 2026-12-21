@@ -1224,7 +1224,14 @@ async def list_guardrail_submissions(
         active_count: Final = sum(1 for r in all_team_rows if (r.status or "active") == "active")
         rejected: Final = sum(1 for r in all_team_rows if (r.status or "active") == "rejected")
 
-        # Apply filters to get the submissions list
+        def full_access(row: "LiteLLM_GuardrailsTable") -> bool:
+            return is_admin or visible_team_ids is not None or row.team_id in own_team_ids
+
+        def searchable_info(row: "LiteLLM_GuardrailsTable") -> str:
+            if isinstance(row.guardrail_info, str) and full_access(row):
+                return row.guardrail_info
+            return str(as_fields(_parse_json_field(row.guardrail_info)).get("description", ""))
+
         rows = all_team_rows
         if status:
             rows = [r for r in rows if r.status == status]
@@ -1235,20 +1242,10 @@ async def list_guardrail_submissions(
             rows = [
                 r
                 for r in rows
-                if search_lower in (r.guardrail_name or "").lower()
-                or (
-                    isinstance(r.guardrail_info, dict)
-                    and search_lower in str((r.guardrail_info or {}).get("description", "")).lower()
-                )
-                or (isinstance(r.guardrail_info, str) and search_lower in r.guardrail_info.lower())
+                if search_lower in (r.guardrail_name or "").lower() or search_lower in searchable_info(r).lower()
             ]
 
-        items: Final = [
-            _row_to_submission_item(r)
-            if is_admin or visible_team_ids is not None or r.team_id in own_team_ids
-            else _submission_for_role(r)
-            for r in rows
-        ]
+        items: Final = [_row_to_submission_item(r) if full_access(r) else _submission_for_role(r) for r in rows]
         return ListGuardrailSubmissionsResponse(
             submissions=items,
             summary=GuardrailSubmissionSummary(
@@ -1289,7 +1286,7 @@ async def get_guardrail_submission(
             visible_team_ids: Final = await _get_user_team_ids(user_api_key_dict)
             if row.team_id is None or row.team_id not in visible_team_ids:
                 held: Final = await roles.held()
-                if Permission.GUARDRAIL_READ in held:
+                if row.team_id is not None and Permission.GUARDRAIL_READ in held:
                     return _submission_for_role(row)
                 raise HTTPException(
                     status_code=403,

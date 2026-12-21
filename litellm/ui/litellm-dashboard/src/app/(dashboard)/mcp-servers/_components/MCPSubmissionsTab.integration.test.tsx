@@ -103,6 +103,7 @@ describe("MCPSubmissionsTab", () => {
 
     await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
     expect(vi.mocked(request).mock.calls[0].slice(0, 2)).toEqual([token, "submission-1"]);
+    expect(vi.mocked(request).mock.calls[0].at(-1)).toBe(pendingSubmission.updated_at);
   });
 
   it("gives a reviewer no say over their own submission", async () => {
