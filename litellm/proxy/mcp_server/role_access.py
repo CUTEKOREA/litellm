@@ -46,10 +46,7 @@ async def require_to_edit(
         raise refusal
     stored: Final = await get_mcp_server(prisma_client, payload.server_id, use_writer=True)
     if stored is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error": f"MCP Server not found, passed server_id={payload.server_id}"},
-        )
+        raise _missing_server(payload.server_id)
     clears_info: Final = "mcp_info" in fields and payload.mcp_info is None
     needs: Final = (
         NeedsProxyAdmin()
@@ -69,7 +66,36 @@ async def require_to_edit(
     return stored
 
 
-def merged_info(payload: UpdateMCPServerRequest, stored: LiteLLM_MCPServerTable) -> Mapping[str, object]:
+def _missing_server(server_id: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail={"error": f"MCP Server not found, passed server_id={server_id}"},
+    )
+
+
+async def failed_role_edit(prisma_client: "PrismaClient", server_id: str) -> HTTPException:
+    current: Final = await get_mcp_server(prisma_client, server_id, use_writer=True)
+    return _missing_server(server_id) if current is None else changed_meanwhile()
+
+
+def merged_info(payload: UpdateMCPServerRequest, stored: LiteLLM_MCPServerTable) -> UpdateMCPServerRequest:
+    """A role sees names only. Merge submitted entries and keep explicit null as a whole-field clear."""
+    headers: Final = payload.static_headers
+    replaced: Final = frozenset(name.lower() for name in headers or {})
+    kept: Final = {k: v for k, v in (stored.static_headers or {}).items() if k.lower() not in replaced}
+    variables: Final = payload.env_vars
+    previous: Final = {(item.name, item.scope): item for item in stored.env_vars or ()}
+    changes: Final = {(item.name, item.scope): item for item in variables or ()}
+    return payload.model_copy(
+        update={
+            **({"mcp_info": _merged_mcp_info(payload, stored)} if payload.mcp_info is not None else {}),
+            **({"static_headers": {**kept, **headers}} if headers is not None else {}),
+            **({"env_vars": list((previous | changes).values())} if variables is not None else {}),
+        }
+    )
+
+
+def _merged_mcp_info(payload: UpdateMCPServerRequest, stored: LiteLLM_MCPServerTable) -> Mapping[str, object]:
     """A role changes single keys, so the rest of the stored info stays, including which OAuth URLs an admin trusted."""
     return {**(stored.mcp_info or {}), **(strip_admin_oauth_url_trust(payload.mcp_info) or {})}
 

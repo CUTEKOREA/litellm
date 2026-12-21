@@ -1444,7 +1444,12 @@ async def _update_mcp_server_row(
             changed: Final = await table.update_many(
                 where={"server_id": server_id, "updated_at": expected_updated_at}, data=update_data
             )
-            return await table.find_unique(where={"server_id": server_id}) if changed else None
+            if not changed:
+                return None
+            saved: Final = await table.find_unique(where={"server_id": server_id})
+            if saved is None:
+                raise RuntimeError("Could not read back the updated MCP server inside its write transaction")
+            return saved
         return await table.update(
             where={"server_id": server_id},
             data=update_data,

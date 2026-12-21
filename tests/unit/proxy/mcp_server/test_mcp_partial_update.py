@@ -10,6 +10,7 @@ must be cleared rather than left at its stored value.
 
 import json
 from datetime import datetime, timezone
+from typing import Final
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -47,6 +48,74 @@ def _mock_prisma():
     tx.__aexit__ = AsyncMock(return_value=False)
     mock_prisma.db.tx = MagicMock(return_value=tx)
     return mock_prisma
+
+
+def test_role_edit_preserves_other_headers_and_variables_including_same_name_in_another_scope() -> None:
+    from litellm.models.mcp_server import LiteLLM_MCPServerTable, MCPEnvVar, MCPEnvVarScope
+    from litellm.proxy.mcp_server.role_access import merged_info
+
+    fallback: Final = MCPEnvVar(name="REGION", value="west")
+    personal: Final = MCPEnvVar(name="REGION", scope=MCPEnvVarScope.user, description="Region")
+    language: Final = MCPEnvVar(name="LANGUAGE", value="en")
+    stored: Final = LiteLLM_MCPServerTable(
+        server_id="test-server",
+        transport="http",
+        static_headers={"X-Region": "west", "X-Language": "en"},
+        env_vars=[fallback, personal, language],
+    )
+    replacement: Final = MCPEnvVar(name="REGION", value="east")
+    edit: Final = UpdateMCPServerRequest(
+        server_id=stored.server_id, static_headers={"x-region": "east"}, env_vars=[replacement]
+    )
+    merged: Final = merged_info(edit, stored)
+    assert merged.static_headers == {"x-region": "east", "X-Language": "en"}
+    assert merged.env_vars == [replacement, personal, language]
+    assert merged.model_fields_set == edit.model_fields_set
+
+
+def test_role_edit_distinguishes_omitted_collections_from_an_explicit_clear() -> None:
+    from litellm.models.mcp_server import LiteLLM_MCPServerTable, MCPEnvVar
+    from litellm.proxy.mcp_server.role_access import merged_info
+
+    stored: Final = LiteLLM_MCPServerTable(
+        server_id="test-server",
+        transport="http",
+        static_headers={"X-Language": "en"},
+        env_vars=[MCPEnvVar(name="REGION", value="west")],
+    )
+    limit: Final = UpdateMCPServerRequest(server_id=stored.server_id, rpm=10)
+    clear: Final = UpdateMCPServerRequest(server_id=stored.server_id, static_headers=None, env_vars=None)
+    for edit in (limit, clear):
+        assert merged_info(edit, stored).model_dump(exclude_unset=True) == edit.model_dump(exclude_unset=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("deleted", "expected"), [(True, 404), (False, 409)])
+async def test_failed_role_edit_checks_the_writer_for_a_concurrent_delete(deleted: bool, expected: int) -> None:
+    from litellm.proxy.mcp_server.role_access import failed_role_edit
+
+    prisma: Final = _mock_prisma()
+    row: Final = prisma.db.litellm_mcpservertable.find_unique.return_value
+    prisma.writer_db.litellm_mcpservertable = AsyncMock(find_unique=AsyncMock(return_value=None if deleted else row))
+    prisma.db.litellm_mcpservertable.find_unique.return_value = row if deleted else None
+    failure: Final = await failed_role_edit(prisma, "test-server")
+    assert failure.status_code == expected
+
+
+@pytest.mark.asyncio
+async def test_conditional_write_cannot_commit_without_the_saved_server() -> None:
+    prisma: Final = _mock_prisma()
+    table: Final = prisma.db.litellm_mcpservertable
+    table.update_many.return_value = 1
+    table.find_unique.return_value = None
+    with pytest.raises(RuntimeError, match="read back"):
+        await update_mcp_server(
+            prisma,
+            UpdateMCPServerRequest(server_id="test-server", rpm=42),
+            "operator",
+            expected_updated_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        )
+    assert prisma.db.tx.return_value.__aexit__.await_args.args[0] is RuntimeError
 
 
 async def _run_update(data: UpdateMCPServerRequest, fields_set=None) -> dict:

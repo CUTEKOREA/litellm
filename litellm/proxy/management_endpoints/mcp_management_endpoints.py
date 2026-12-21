@@ -276,7 +276,7 @@ if MCP_AVAILABLE:
         strip_admin_oauth_url_trust,
     )
     from litellm.proxy.mcp_server.role_access import (
-        changed_meanwhile,
+        failed_role_edit,
         merged_info,
         require_to_edit,
     )
@@ -3570,8 +3570,7 @@ if MCP_AVAILABLE:
                 ),
             )
         )
-        if edited_by_role is not None and "mcp_info" in payload_fields_set:
-            payload.mcp_info = dict(merged_info(payload, edited_by_role))  # rebind-ok: a role changes single keys
+        to_write: Final = merged_info(payload, edited_by_role) if edited_by_role is not None else payload
 
         from litellm.proxy.mcp_server.artifact_tools import ARTIFACTS_MCP_ID
 
@@ -3598,7 +3597,7 @@ if MCP_AVAILABLE:
             old_server_record = None
             old_server_record_read_failed = True
 
-        _validate_mcp_protocol_update(payload, payload_fields_set, old_server_record, old_server_record_read_failed)
+        _validate_mcp_protocol_update(to_write, payload_fields_set, old_server_record, old_server_record_read_failed)
 
         if payload.per_server_oauth_discovery and (old_server_record is not None or old_server_record_read_failed):
             relay_eligible: Final = old_server_record is not None and is_per_server_oauth_discovery_eligible(
@@ -3659,7 +3658,7 @@ if MCP_AVAILABLE:
 
         mcp_server_record_updated: Final = await update_mcp_server(
             prisma_client,
-            payload,
+            to_write,
             touched_by=user_api_key_dict.user_id or LITELLM_PROXY_ADMIN_NAME,
             fields_set=payload_fields_set,
             snapshot_before=remember_before if is_audit_logging_enabled() else None,
@@ -3671,7 +3670,7 @@ if MCP_AVAILABLE:
             raise_mcp_write_failure(mcp_server_record_updated)
 
         if mcp_server_record_updated is None and edited_by_role is not None:
-            raise changed_meanwhile()
+            raise await failed_role_edit(prisma_client, payload.server_id)
         if mcp_server_record_updated is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
