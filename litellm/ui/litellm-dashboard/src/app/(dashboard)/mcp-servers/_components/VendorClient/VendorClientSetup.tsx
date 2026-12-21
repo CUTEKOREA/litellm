@@ -1,6 +1,5 @@
 import React from "react";
 import type { MCPServer } from "@/components/mcp_tools/types";
-import type { CreatedGitHubApp } from "./github";
 import { GitHubInstallDialog } from "./GitHubInstallDialog";
 import { serversMissingClient } from "./saveVendorClient";
 import { useGitHubAppReturn } from "./useGitHubAppReturn";
@@ -22,27 +21,32 @@ export const VendorClientSetup: React.FC<VendorClientSetupProps> = ({
   onClose,
 }) => {
   const [isReturnClosed, setIsReturnClosed] = React.useState(false);
-  const [savedApp, setSavedApp] = React.useState<CreatedGitHubApp | null>(null);
+  const [install, setInstall] = React.useState<{ url: string; open: boolean } | null>(null);
   const { returnedApp, isReturning, forgetApp } = useGitHubAppReturn();
-  if (savedApp) {
+  const openVendor = vendor ?? (returnedApp && !isReturnClosed ? "github" : null);
+  if (install && (install.open || !openVendor)) {
     return (
       <GitHubInstallDialog
-        app={savedApp}
+        installUrl={install.url}
+        open={install.open}
         onClose={() => {
-          setSavedApp(null);
+          setInstall({ ...install, open: false });
           onClose();
         }}
       />
     );
   }
-  const openVendor = vendor ?? (returnedApp && !isReturnClosed ? "github" : null);
   if (!openVendor) return null;
   const createdApp = openVendor === "github" ? returnedApp : null;
   const missing = serversMissingClient(servers, openVendor);
   const handleFinished = (clientId: string) => {
     if (createdApp) forgetApp();
-    if (createdApp?.client_id === clientId) setSavedApp(createdApp);
-    else onClose();
+    if (createdApp?.client_id === clientId) {
+      setInstall({ url: createdApp.installUrl, open: true });
+      return;
+    }
+    if (openVendor === "github") setInstall(null);
+    onClose();
   };
   const handleClose = () => {
     if (createdApp) setIsReturnClosed(true);
