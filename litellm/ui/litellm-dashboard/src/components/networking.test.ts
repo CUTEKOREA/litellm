@@ -880,6 +880,22 @@ describe("testMCPToolsListRequest auth headers", () => {
   });
 });
 
+describe("installMCPServers", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reports a lost response as unconfirmed without sending another install", async () => {
+    const send = vi.fn().mockRejectedValue(new TypeError("offline"));
+    vi.stubGlobal("fetch", send);
+    const payload = { servers: ["notion"], access_groups: [], allow_all_keys: false };
+    await expect(Networking.installMCPServers("token", payload)).resolves.toBeNull();
+    expect(send).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith(
+      expect.stringContaining("/v1/mcp/server/install"),
+      expect.objectContaining({ method: "POST", body: JSON.stringify(payload) }),
+    );
+  });
+});
+
 describe("fetchMCPServerHealth", () => {
   const originalFetch = global.fetch;
 

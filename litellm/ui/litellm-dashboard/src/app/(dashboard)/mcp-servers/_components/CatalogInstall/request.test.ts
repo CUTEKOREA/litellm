@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DiscoverableMCPServer } from "@/components/mcp_tools/types";
-import { catalogInstallRequest, isOneClick, toggled } from "./request";
+import { catalogInstallRequest, isOneClick, recordInstall, toggled } from "./request";
 
 describe("catalogInstallRequest", () => {
   const names = new Set(["notion", "linear"]);
@@ -34,5 +34,14 @@ describe("toggled", () => {
     expect([...toggled(selected, ["notion", "linear"], true)]).toEqual(["notion", "linear"]);
     expect([...toggled(selected, ["linear"], false)]).toEqual(["notion"]);
     expect([...selected]).toEqual(["notion"]);
+  });
+});
+
+describe("recordInstall", () => {
+  it("preserves a confirmed write and marks a missing item unconfirmed", () => {
+    const imported = [{ name: "linear", alias: "linear", server_id: "1" }];
+    const response = { imported, errors: [], skipped: [] };
+    const result = recordInstall(null, new Set(["notion", "linear"]), [], response);
+    expect(result).toEqual({ ...response, unconfirmed: ["notion"], setup: [] });
   });
 });

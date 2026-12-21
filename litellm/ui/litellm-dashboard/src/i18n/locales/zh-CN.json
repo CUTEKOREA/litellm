@@ -15245,7 +15245,8 @@
       "adding": "正在添加...",
       "added_one": "已添加 {{count}} 个 MCP 服务器",
       "added_other": "已添加 {{count}} 个 MCP 服务器",
-      "requestFailed": "请求失败，部分服务器可能未添加。请重试，已添加的服务器会被跳过。",
+      "requestFailed": "无法确认 {{servers}} 的安装结果。请先检查服务器列表和代理日志再重试。",
+      "setup": "请在服务器列表中添加客户端 ID，完成 {{servers}} 的设置。",
       "proxyUrlWarning": "此代理未设置 PROXY_BASE_URL，用户可能需要反复登录，部分供应商会拒绝登录。请将其设置为用户访问的 HTTPS URL。"
     }
   },

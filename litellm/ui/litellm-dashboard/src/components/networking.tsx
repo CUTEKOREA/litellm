@@ -4660,12 +4660,11 @@ export const importMCPServers = async (accessToken: string, payload: Record<stri
 export const installMCPServers = async (
   accessToken: string,
   payload: CatalogInstallRequest,
-): Promise<MCPConnectorImportResponse> => {
+): Promise<MCPConnectorImportResponse | null> => {
   try {
-    return await apiClient.post(`/v1/mcp/server/install`, { accessToken, body: payload });
-  } catch (error) {
-    console.error("Failed to install MCP servers:", error);
-    throw error;
+    return await apiClient.post<MCPConnectorImportResponse>(`/v1/mcp/server/install`, { accessToken, body: payload });
+  } catch {
+    return null;
   }
 };
 

@@ -12,7 +12,7 @@ import { fetchDiscoverableMCPServers } from "@/components/networking";
 import { DiscoverableMCPServer, DiscoverMCPServersResponse } from "@/components/mcp_tools/types";
 import { resolveLogoSrc } from "@/lib/assetPaths";
 import { CatalogInstallBar } from "./CatalogInstall/CatalogInstallBar";
-import { ADMINS_ONLY, isOneClick, toggled } from "./CatalogInstall/request";
+import { ADMINS_ONLY, type CatalogProgress, isOneClick, toggled } from "./CatalogInstall/request";
 
 const ALL_CATEGORIES = "All";
 const CATEGORY_LABELS = new Map<string, ParseKeys>([
@@ -139,6 +139,12 @@ const MCPDiscovery: React.FC<MCPDiscoveryProps> = ({
   const [categories, setCategories] = useState<string[]>([]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [grant, setGrant] = useState(ADMINS_ONLY);
+  const [progress, setProgress] = useState<CatalogProgress | null>(null);
+  const settled = new Set([
+    ...(progress?.imported ?? []).map(({ name }) => name),
+    ...(progress?.skipped ?? []).map(({ name }) => name),
+    ...(progress?.unconfirmed ?? []),
+  ]);
   const [isAdding, setIsAdding] = useState(false);
   const [showProxyUrlWarning, setShowProxyUrlWarning] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -202,6 +208,7 @@ const MCPDiscovery: React.FC<MCPDiscoveryProps> = ({
   const handleClose = () => {
     setSelected(new Set());
     setGrant(ADMINS_ONLY);
+    setProgress(null);
     onClose();
   };
 
@@ -286,7 +293,9 @@ const MCPDiscovery: React.FC<MCPDiscoveryProps> = ({
                   </span>
                   <CategoryToggle
                     category={categoryLabel(category)}
-                    names={categoryServers.filter(canTick).map((server) => server.name)}
+                    names={categoryServers
+                      .filter((server) => canTick(server) && !settled.has(server.name))
+                      .map((server) => server.name)}
                     selected={selected}
                     onChange={setSelected}
                   />
@@ -325,6 +334,7 @@ const MCPDiscovery: React.FC<MCPDiscoveryProps> = ({
                           <Checkbox
                             className="mr-3"
                             aria-labelledby={titleId(server)}
+                            disabled={settled.has(server.name)}
                             checked={selected.has(server.name)}
                             onCheckedChange={(checked) => setSelected(toggled(selected, [server.name], checked))}
                           />
@@ -339,6 +349,7 @@ const MCPDiscovery: React.FC<MCPDiscoveryProps> = ({
                           variant="link"
                           size="xs"
                           aria-label={t("mcpServers.discovery.configureServer", { server: title })}
+                          disabled={settled.has(server.name)}
                           onClick={() => onSelectServer(server)}
                         >
                           {t("mcpServers.discovery.configure")}
@@ -350,8 +361,11 @@ const MCPDiscovery: React.FC<MCPDiscoveryProps> = ({
               </div>
             ))}
         </div>
-        {accessToken && (
+        {accessToken && canInstall && (
           <CatalogInstallBar
+            servers={servers}
+            progress={progress}
+            onProgress={setProgress}
             accessToken={accessToken}
             selected={selected}
             onSelectedChange={setSelected}

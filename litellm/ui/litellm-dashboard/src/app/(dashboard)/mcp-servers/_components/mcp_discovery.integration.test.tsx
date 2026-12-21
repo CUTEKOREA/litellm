@@ -251,6 +251,7 @@ describe("MCPDiscovery", () => {
     };
 
     beforeEach(() => {
+      vi.mocked(installMCPServers).mockReset();
       vi.mocked(fetchDiscoverableMCPServers).mockResolvedValue({
         servers: [notion, linear, sentry, gitlab],
         categories: ["Productivity", "Developer Tools"],
@@ -349,14 +350,72 @@ describe("MCPDiscovery", () => {
       expect(screen.getByRole("radio", { name: expected })).toBeChecked();
     });
 
-    it("keeps the selection when the request fails", async () => {
-      vi.mocked(installMCPServers).mockRejectedValue(new Error("offline"));
-      render(<MCPDiscovery {...defaultProps} />);
+    it("keeps a lost response unconfirmed and blocks a blind retry after the list refreshes", async () => {
+      vi.mocked(installMCPServers).mockResolvedValue(null);
+      const { rerender } = render(<MCPDiscovery {...defaultProps} />);
       await tick("Notion");
       await userEvent.click(screen.getByRole("button", { name: "Add 1 server" }));
-      expect(await screen.findByText(/may not have been added/)).toBeInTheDocument();
+      expect(await screen.findByText(/Could not confirm.*Notion/)).toBeInTheDocument();
       expect(defaultProps.onInstalled).toHaveBeenCalledOnce();
-      expect(screen.getByRole("button", { name: "Add 1 server" })).toBeEnabled();
+      rerender(<MCPDiscovery {...defaultProps} isVisible={false} />);
+      rerender(<MCPDiscovery {...defaultProps} />);
+      expect(await screen.findByText(/Could not confirm.*Notion/)).toBeInTheDocument();
+      expect(await screen.findByRole("checkbox", { name: "Notion" })).toHaveAttribute("aria-disabled", "true");
+      await userEvent.click(screen.getByRole("button", { name: "Select all in Productivity" }));
+      vi.mocked(installMCPServers).mockResolvedValue({
+        imported: [{ name: "linear", alias: "linear", server_id: "2" }],
+        skipped: [],
+        errors: [],
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Add 1 server" }));
+      expect(installMCPServers).toHaveBeenLastCalledWith("tok", expect.objectContaining({ servers: ["linear"] }));
+      expect(screen.getByText(/Could not confirm.*Notion/)).toBeInTheDocument();
+    });
+
+    it("keeps earlier setup prompts across Select all and retries only outstanding servers", async () => {
+      const slack = {
+        ...hosted("slack", "Slack", "Productivity"),
+        oauth_client: { vendor: "slack", setup_url: "https://example.com/setup", scopes: [] },
+      };
+      vi.mocked(fetchDiscoverableMCPServers).mockResolvedValue({ servers: [slack, notion, linear], categories: [] });
+      vi.mocked(installMCPServers)
+        .mockResolvedValueOnce({
+          imported: [{ name: "slack", alias: "slack", server_id: "1" }],
+          skipped: [{ name: "notion", reason: "already installed" }],
+          errors: [{ name: "linear", error: "temporarily unavailable" }],
+        })
+        .mockResolvedValueOnce({
+          imported: [{ name: "linear", alias: "linear", server_id: "2" }],
+          skipped: [],
+          errors: [],
+        });
+      render(<MCPDiscovery {...defaultProps} />);
+      await userEvent.click(await screen.findByRole("button", { name: "Select all in Productivity" }));
+      await userEvent.click(screen.getByRole("button", { name: "Add 3 servers" }));
+      expect(await screen.findByText(/Add a client ID.*Slack/)).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Clear Productivity" }));
+      await userEvent.click(screen.getByRole("button", { name: "Select all in Productivity" }));
+      await userEvent.click(screen.getByRole("button", { name: "Add 1 server" }));
+      expect(installMCPServers).toHaveBeenLastCalledWith("tok", expect.objectContaining({ servers: ["linear"] }));
+      expect(screen.getByText(/Add a client ID.*Slack/)).toBeInTheDocument();
+      expect(screen.getByText("notion: already installed")).toBeInTheDocument();
+      expect(screen.queryByText(/temporarily unavailable/)).not.toBeInTheDocument();
+      expect(defaultProps.onClose).not.toHaveBeenCalled();
+    });
+
+    it("withdraws the add action when the admin becomes read-only between attempts", async () => {
+      vi.mocked(installMCPServers).mockResolvedValue({
+        imported: [],
+        skipped: [],
+        errors: [{ name: "notion", error: "temporarily unavailable" }],
+      });
+      const { rerender } = render(<MCPDiscovery {...defaultProps} />);
+      await tick("Notion");
+      await userEvent.click(screen.getByRole("button", { name: "Add 1 server" }));
+      await screen.findByText(/temporarily unavailable/);
+      rerender(<MCPDiscovery {...defaultProps} canInstall={false} />);
+      expect(screen.queryByRole("button", { name: "Add 1 server" })).not.toBeInTheDocument();
+      expect(installMCPServers).toHaveBeenCalledOnce();
     });
 
     it("selects only the servers of a category that need no typing", async () => {
@@ -366,6 +425,18 @@ describe("MCPDiscovery", () => {
       expect(screen.getByRole("checkbox", { name: "Sentry" })).not.toBeChecked();
       await userEvent.click(screen.getByRole("button", { name: "Clear Productivity" }));
       expect(screen.queryByRole("button", { name: /^Add \d/ })).not.toBeInTheDocument();
+    });
+
+    it("clears only the matching servers in a filtered category and counts hidden selections", async () => {
+      render(<MCPDiscovery {...defaultProps} />);
+      await userEvent.click(await screen.findByRole("button", { name: "Select all in Productivity" }));
+      const search = screen.getByPlaceholderText("Search servers...");
+      fireEvent.change(search, { target: { value: "notion" } });
+      await userEvent.click(screen.getByRole("button", { name: "Clear Productivity" }));
+      expect(screen.getByRole("button", { name: "Add 1 server" })).toBeEnabled();
+      fireEvent.change(search, { target: { value: "" } });
+      expect(screen.getByRole("checkbox", { name: "Notion" })).not.toBeChecked();
+      expect(screen.getByRole("checkbox", { name: "Linear" })).toBeChecked();
     });
 
     it("offers no ticking to an admin who can only view", async () => {

@@ -15551,7 +15551,8 @@
       "adding": "Adding...",
       "added_one": "Added {{count}} MCP server",
       "added_other": "Added {{count}} MCP servers",
-      "requestFailed": "The request failed, so some servers may not have been added. Try again, servers already added are skipped.",
+      "requestFailed": "Could not confirm installation of {{servers}}. Check the server list and proxy logs before trying again.",
+      "setup": "Add a client ID from the server list to finish setting up {{servers}}.",
       "proxyUrlWarning": "PROXY_BASE_URL is not set on this proxy, so users may have to sign in again and again, and some vendors refuse sign-in. Set it to the HTTPS URL your users open."
     }
   },

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, AlertDescription } from "@/components/shared/Alert";
 import { MultiSelect } from "@/components/shared/MultiSelect";
@@ -8,10 +8,20 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { toast } from "@/lib/toast";
 import { ImportResult } from "../ImportMCPServers/ImportResult";
-import type { MCPConnectorImportResponse } from "../ImportMCPServers/mapper";
-import { ADMINS_ONLY, type CatalogAccess, type CatalogGrant, catalogInstallRequest, toggled } from "./request";
+import type { DiscoverableMCPServer } from "@/components/mcp_tools/types";
+import {
+  ADMINS_ONLY,
+  type CatalogAccess,
+  type CatalogGrant,
+  type CatalogProgress,
+  catalogInstallRequest,
+  recordInstall,
+} from "./request";
 
 interface CatalogInstallBarProps {
+  servers: DiscoverableMCPServer[];
+  progress: CatalogProgress | null;
+  onProgress: (result: CatalogProgress) => void;
   accessToken: string;
   selected: ReadonlySet<string>;
   onSelectedChange: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>;
@@ -32,6 +42,9 @@ const ACCESS_CHOICES = [
 ] as const satisfies readonly { value: CatalogAccess; labelKey: string }[];
 
 export const CatalogInstallBar: React.FC<CatalogInstallBarProps> = ({
+  servers,
+  progress,
+  onProgress,
   accessToken,
   selected,
   onSelectedChange,
@@ -46,47 +59,45 @@ export const CatalogInstallBar: React.FC<CatalogInstallBarProps> = ({
 }) => {
   const { t } = useTranslation();
   const { access, groups } = grant;
-  const [result, setResult] = useState<MCPConnectorImportResponse | null>(null);
-  const [requestFailed, setRequestFailed] = useState(false);
-
-  if (selected.size === 0 && result === null) return null;
+  const missingGroups = access === "groups" && groups.length === 0;
+  if (selected.size === 0 && progress === null) return null;
 
   const handleAdd = async () => {
     onAddingChange(true);
-    setRequestFailed(false);
-    try {
-      const response = await installMCPServers(accessToken, catalogInstallRequest(selected, access, groups));
-      if (response.imported.length > 0) {
-        toast.success(t("mcpServers.catalogInstall.added", { count: response.imported.length }));
-        onInstalled();
-      }
-      if (response.skipped.length === 0 && response.errors.length === 0) {
-        onClose();
-        return;
-      }
-      setResult(response);
-      const settled = [...response.imported, ...response.skipped].map((entry) => entry.name);
-      onSelectedChange((current) => toggled(current, settled, false));
-      if (response.errors.length === 0) onGrantChange(ADMINS_ONLY);
-    } catch {
-      setRequestFailed(true);
-      onInstalled();
-    } finally {
-      onAddingChange(false);
+    const response = await installMCPServers(accessToken, catalogInstallRequest(selected, access, groups));
+    onAddingChange(false);
+    const next = recordInstall(progress, selected, servers, response);
+    const added = response?.imported.length ?? 0;
+    if (added) toast.success(t("mcpServers.catalogInstall.added", { count: added }));
+    if (added || next.unconfirmed.length) onInstalled();
+    if (!progress && added === selected.size && !next.setup.length) {
+      onClose();
+      return;
     }
+    onProgress(next);
+    const retry = next.errors.filter(({ name }) => selected.has(name));
+    onSelectedChange(new Set(retry.map(({ name }) => name)));
+    if (!retry.length) onGrantChange(ADMINS_ONLY);
   };
+
+  const title = (name: string) => servers.find((server) => server.name === name)?.title || name;
 
   return (
     <div className="space-y-3 border-t border-border pt-4">
-      {result && (
+      {progress && (
         <div className="max-h-40 overflow-y-auto">
-          <ImportResult result={result} />
+          <ImportResult result={progress} />
+          {progress.setup.length > 0 && (
+            <p>{t("mcpServers.catalogInstall.setup", { servers: progress.setup.join(", ") })}</p>
+          )}
+          {progress.unconfirmed.length > 0 && (
+            <Alert variant="error">
+              <AlertDescription>
+                {t("mcpServers.catalogInstall.requestFailed", { servers: progress.unconfirmed.map(title).join(", ") })}
+              </AlertDescription>
+            </Alert>
+          )}
         </div>
-      )}
-      {requestFailed && (
-        <Alert variant="error">
-          <AlertDescription>{t("mcpServers.catalogInstall.requestFailed")}</AlertDescription>
-        </Alert>
       )}
       {showProxyUrlWarning && (
         <Alert variant="warning">
@@ -121,11 +132,7 @@ export const CatalogInstallBar: React.FC<CatalogInstallBarProps> = ({
             contentSide="top"
           />
         )}
-        <Button
-          className="ml-auto"
-          disabled={isAdding || selected.size === 0 || (access === "groups" && groups.length === 0)}
-          onClick={handleAdd}
-        >
+        <Button className="ml-auto" disabled={isAdding || selected.size === 0 || missingGroups} onClick={handleAdd}>
           {isAdding
             ? t("mcpServers.catalogInstall.adding")
             : t("mcpServers.catalogInstall.add", { count: selected.size })}
