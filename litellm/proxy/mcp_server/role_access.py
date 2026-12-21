@@ -42,9 +42,19 @@ async def require_to_edit(
     refusal: HTTPException,
 ) -> LiteLLM_MCPServerTable:
     """The stored server the check was made on. The write must be conditional on its ``updated_at``."""
+    from litellm.proxy.common_utils.encrypt_decrypt_utils import SecretMapDecodeError
+
     if (await roles.held()).isdisjoint(EDIT_PERMISSION.values()):
         raise refusal
-    stored: Final = await get_mcp_server(prisma_client, payload.server_id, use_writer=True)
+    try:
+        stored: Final = await get_mcp_server(
+            prisma_client, payload.server_id, use_writer=True, require_readable_env=payload.env_vars is not None
+        )
+    except SecretMapDecodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"error": "Cannot update this MCP server while its stored settings are unreadable."},
+        ) from exc
     if stored is None:
         raise _missing_server(payload.server_id)
     clears_info: Final = "mcp_info" in fields and payload.mcp_info is None
@@ -78,7 +88,9 @@ async def failed_role_edit(prisma_client: "PrismaClient", server_id: str) -> HTT
     return _missing_server(server_id) if current is None else changed_meanwhile()
 
 
-def merged_info(payload: UpdateMCPServerRequest, stored: LiteLLM_MCPServerTable) -> UpdateMCPServerRequest:
+def merge_edit_fields(
+    payload: UpdateMCPServerRequest, stored: LiteLLM_MCPServerTable, *, info: Mapping[str, object]
+) -> UpdateMCPServerRequest:
     """A role sees names only. Merge submitted entries and keep explicit null as a whole-field clear."""
     headers: Final = payload.static_headers
     replaced: Final = frozenset(name.lower() for name in headers or {})
@@ -88,14 +100,14 @@ def merged_info(payload: UpdateMCPServerRequest, stored: LiteLLM_MCPServerTable)
     changes: Final = {(item.name, item.scope): item for item in variables or ()}
     return payload.model_copy(
         update={
-            **({"mcp_info": _merged_mcp_info(payload, stored)} if payload.mcp_info is not None else {}),
+            **({"mcp_info": info} if payload.mcp_info is not None else {}),
             **({"static_headers": {**kept, **headers}} if headers is not None else {}),
             **({"env_vars": list((previous | changes).values())} if variables is not None else {}),
         }
     )
 
 
-def _merged_mcp_info(payload: UpdateMCPServerRequest, stored: LiteLLM_MCPServerTable) -> Mapping[str, object]:
+def merged_info(payload: UpdateMCPServerRequest, stored: LiteLLM_MCPServerTable) -> Mapping[str, object]:
     """A role changes single keys, so the rest of the stored info stays, including which OAuth URLs an admin trusted."""
     return {**(stored.mcp_info or {}), **(strip_admin_oauth_url_trust(payload.mcp_info) or {})}
 

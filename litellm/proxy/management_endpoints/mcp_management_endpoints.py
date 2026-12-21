@@ -277,6 +277,7 @@ if MCP_AVAILABLE:
     )
     from litellm.proxy.mcp_server.role_access import (
         failed_role_edit,
+        merge_edit_fields,
         merged_info,
         require_to_edit,
     )
@@ -3570,7 +3571,11 @@ if MCP_AVAILABLE:
                 ),
             )
         )
-        to_write: Final = merged_info(payload, edited_by_role) if edited_by_role is not None else payload
+        to_write: Final = (
+            merge_edit_fields(payload, edited_by_role, info=merged_info(payload, edited_by_role))
+            if edited_by_role is not None
+            else payload
+        )
 
         from litellm.proxy.mcp_server.artifact_tools import ARTIFACTS_MCP_ID
 

@@ -50,9 +50,57 @@ def _mock_prisma():
     return mock_prisma
 
 
+def test_merged_info_keeps_request_fields_out_of_the_server_info() -> None:
+    from litellm.models.mcp_server import LiteLLM_MCPServerTable
+    from litellm.proxy.mcp_server.role_access import merge_edit_fields, merged_info
+
+    stored: Final = LiteLLM_MCPServerTable(
+        server_id="test-server", transport="http", mcp_info={"display_name": "Records"}
+    )
+    edit: Final = UpdateMCPServerRequest(server_id=stored.server_id, rpm=20, mcp_info={"description": "Updated"})
+    info: Final = merged_info(edit, stored)
+    assert dict(info) == {"display_name": "Records", "description": "Updated"}
+    assert merge_edit_fields(edit, stored, info=info).mcp_info == info
+
+
+@pytest.mark.asyncio
+async def test_role_edit_cannot_rewrite_an_unreadable_global_variable(monkeypatch: pytest.MonkeyPatch) -> None:
+    from litellm.models.mcp_server import MCPEnvVar
+    from litellm.proxy._types import UserAPIKeyAuth
+    from litellm.proxy.management.roles.authorize import CallerRoles
+    from litellm.proxy.mcp_server.db import get_mcp_server
+    from litellm.proxy.mcp_server.role_access import require_to_edit
+
+    monkeypatch.setenv("LITELLM_SALT_KEY", "unit-test-placeholder")
+    prisma: Final = _mock_prisma()
+    prisma.writer_db.query_raw = AsyncMock(
+        return_value=[{"role_id": "editor", "permissions": ["mcp.server.connection.update"]}]
+    )
+    stored: Final = models.LiteLLM_MCPServerTable.model_construct(
+        server_id="test-server",
+        transport="http",
+        env_vars=[{"name": "REGION", "scope": "global", "value": "invalid-test-data"}],
+        updated_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+    )
+    prisma.writer_db.litellm_mcpservertable = AsyncMock(find_unique=AsyncMock(return_value=stored))
+    runtime: Final = await get_mcp_server(prisma, "test-server", use_writer=True)
+    assert runtime is not None and runtime.env_vars and runtime.env_vars[0].value == ""
+    edit: Final = UpdateMCPServerRequest(server_id="test-server", env_vars=[MCPEnvVar(name="LANGUAGE", value="en")])
+    with pytest.raises(HTTPException) as failed:
+        await require_to_edit(
+            prisma,
+            edit,
+            frozenset(edit.model_fields_set),
+            UserAPIKeyAuth(user_id="editor"),
+            CallerRoles(user_id="editor", prisma_client=prisma),
+            HTTPException(status_code=403),
+        )
+    assert failed.value.status_code == 503
+
+
 def test_role_edit_preserves_other_headers_and_variables_including_same_name_in_another_scope() -> None:
     from litellm.models.mcp_server import LiteLLM_MCPServerTable, MCPEnvVar, MCPEnvVarScope
-    from litellm.proxy.mcp_server.role_access import merged_info
+    from litellm.proxy.mcp_server.role_access import merge_edit_fields
 
     fallback: Final = MCPEnvVar(name="REGION", value="west")
     personal: Final = MCPEnvVar(name="REGION", scope=MCPEnvVarScope.user, description="Region")
@@ -67,7 +115,7 @@ def test_role_edit_preserves_other_headers_and_variables_including_same_name_in_
     edit: Final = UpdateMCPServerRequest(
         server_id=stored.server_id, static_headers={"x-region": "east"}, env_vars=[replacement]
     )
-    merged: Final = merged_info(edit, stored)
+    merged: Final = merge_edit_fields(edit, stored, info={})
     assert merged.static_headers == {"x-region": "east", "X-Language": "en"}
     assert merged.env_vars == [replacement, personal, language]
     assert merged.model_fields_set == edit.model_fields_set
@@ -75,7 +123,7 @@ def test_role_edit_preserves_other_headers_and_variables_including_same_name_in_
 
 def test_role_edit_distinguishes_omitted_collections_from_an_explicit_clear() -> None:
     from litellm.models.mcp_server import LiteLLM_MCPServerTable, MCPEnvVar
-    from litellm.proxy.mcp_server.role_access import merged_info
+    from litellm.proxy.mcp_server.role_access import merge_edit_fields
 
     stored: Final = LiteLLM_MCPServerTable(
         server_id="test-server",
@@ -86,7 +134,8 @@ def test_role_edit_distinguishes_omitted_collections_from_an_explicit_clear() ->
     limit: Final = UpdateMCPServerRequest(server_id=stored.server_id, rpm=10)
     clear: Final = UpdateMCPServerRequest(server_id=stored.server_id, static_headers=None, env_vars=None)
     for edit in (limit, clear):
-        assert merged_info(edit, stored).model_dump(exclude_unset=True) == edit.model_dump(exclude_unset=True)
+        merged: Final = merge_edit_fields(edit, stored, info={})
+        assert merged.model_dump(exclude_unset=True) == edit.model_dump(exclude_unset=True)
 
 
 @pytest.mark.asyncio

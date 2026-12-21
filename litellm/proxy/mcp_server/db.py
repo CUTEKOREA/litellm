@@ -337,7 +337,9 @@ def _encrypt_global_env_var_values(env_vars: Iterable[dict[str, str]]) -> None:
             entry["value"] = encrypt_value_helper(value)
 
 
-def decrypt_global_env_var_values(env_vars: Iterable[MCPEnvVar | dict[str, object]] | None) -> None:
+def decrypt_global_env_var_values(
+    env_vars: Iterable[MCPEnvVar | dict[str, object]] | None, *, require_readable: bool = False
+) -> None:
     """Decrypt ``scope="global"`` env var values in place after reading the DB.
 
     Accepts ``MCPEnvVar`` models (``LiteLLM_MCPServerTable``) or plain dicts
@@ -365,6 +367,8 @@ def decrypt_global_env_var_values(env_vars: Iterable[MCPEnvVar | dict[str, objec
             return_original_value=False,
         )
         if decrypted is None:
+            if require_readable:
+                raise SecretMapDecodeError("Could not read a stored MCP environment variable")
             name = entry.get("name") if is_dict else getattr(entry, "name", None)
             verbose_proxy_logger.warning(
                 "MCP global env var %s failed to decrypt (LITELLM_SALT_KEY "
@@ -978,7 +982,7 @@ async def get_runtime_mcp_server_rows(
 
 
 async def get_mcp_server(
-    prisma_client: PrismaClient, server_id: str, *, use_writer: bool = False
+    prisma_client: PrismaClient, server_id: str, *, use_writer: bool = False, require_readable_env: bool = False
 ) -> LiteLLM_MCPServerTable | None:
     """
     Returns the matching mcp server from the db iff exists
@@ -989,7 +993,7 @@ async def get_mcp_server(
     if mcp_server is None:
         return None
     table: Final = LiteLLM_MCPServerTable.model_validate(mcp_server.model_dump())
-    decrypt_global_env_var_values(table.env_vars)
+    decrypt_global_env_var_values(table.env_vars, require_readable=require_readable_env)
     return table
 
 
@@ -1395,6 +1399,23 @@ def _validate_mcp_protocol_write(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+async def _update_matching_revision(
+    table: "TableActions[prisma_db_models.LiteLLM_MCPServerTable]",
+    server_id: str,
+    expected_updated_at: datetime,
+    data: Mapping[str, object],
+) -> "prisma_db_models.LiteLLM_MCPServerTable | None":
+    changed: Final = await table.update_many(
+        where={"server_id": server_id, "updated_at": expected_updated_at}, data=data
+    )
+    if not changed:
+        return None
+    saved: Final = await table.find_unique(where={"server_id": server_id})
+    if saved is None:
+        raise RuntimeError("Could not read back the updated MCP server inside its write transaction")
+    return saved
+
+
 async def _update_mcp_server_row(
     prisma_client: PrismaClient,
     *,
@@ -1441,15 +1462,7 @@ async def _update_mcp_server_row(
         if stored is not None and protocol_write:
             _validate_mcp_protocol_write(stored, update_data)
         if expected_updated_at is not None:
-            changed: Final = await table.update_many(
-                where={"server_id": server_id, "updated_at": expected_updated_at}, data=update_data
-            )
-            if not changed:
-                return None
-            saved: Final = await table.find_unique(where={"server_id": server_id})
-            if saved is None:
-                raise RuntimeError("Could not read back the updated MCP server inside its write transaction")
-            return saved
+            return await _update_matching_revision(table, server_id, expected_updated_at, update_data)
         return await table.update(
             where={"server_id": server_id},
             data=update_data,
