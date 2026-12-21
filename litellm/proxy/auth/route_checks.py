@@ -1183,7 +1183,6 @@ class RouteChecks:
 
         from litellm.proxy.agent_endpoints.change_request_flag import DECISION_ROUTES
 
-        # A viewer learns nothing about a change it cannot decide, not even that it exists.
         if RouteChecks.check_route_access(route=route, allowed_routes=DECISION_ROUTES):
             raise ProxyException(message="Not Found", type=ProxyErrorTypes.auth_error, param="change_request", code=404)
 
