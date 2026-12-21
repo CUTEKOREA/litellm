@@ -176,6 +176,18 @@ describe("MCPServerView", () => {
     expect(await screen.findByText("edit form")).toBeInTheDocument();
   });
 
+  it("shows the saved alias when a health refresh replaces a legacy row during the save", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+    const key = mcpServersKeys.list();
+    const refreshed = { ...baseServer, status: "healthy", last_health_check: "2026-01-02T00:00:00Z" };
+    renderView(baseServer, { existingServers: [baseServer], isEditing: true }, queryClient);
+    await userEvent.click(screen.getByRole("tab", { name: "Settings" }));
+    const save = await screen.findByRole("button", { name: "save edit" });
+    queryClient.setQueryData(key, [refreshed]);
+    await userEvent.click(save);
+    expect(queryClient.getQueryData(key)).toMatchObject([{ ...refreshed, alias: "renamed" }]);
+  });
+
   it.each(["2026-01-02T00:00:00Z", undefined])(
     "keeps a concurrent list result when the older save returns with timestamp %s",
     async (updated_at) => {

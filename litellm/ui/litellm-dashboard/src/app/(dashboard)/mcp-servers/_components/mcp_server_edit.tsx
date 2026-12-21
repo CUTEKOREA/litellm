@@ -56,7 +56,13 @@ import EnvVarsSection from "./EnvVarsSection";
 import { validateMCPServerUrl, validateMCPServerName, normalizeToolOverrideMap } from "./utils";
 import { AUTH_TYPES_REQUIRING_AUTH_VALUE } from "./createServerPayload";
 import { EditServerFormValues, buildEditServerPayload, editPayloadErrorMessage } from "./editServerPayload";
-import { changedKeys, changesToSend, withStoredFlags, type SavedEdit } from "./editServerChanges";
+import {
+  changedKeys,
+  changesToSend,
+  withStoredFlags,
+  type EditServerChanges,
+  type SavedEdit,
+} from "./editServerChanges";
 import { DUPLICATE_IDENTIFIER_MESSAGE_KEY, findDuplicateMcpServer, mcpSubmitErrorReason } from "./duplicateServerCheck";
 import { toast } from "@/lib/toast";
 import { captureProxySession } from "@/lib/http/controlPlaneProxy";
@@ -114,6 +120,20 @@ const identity = (row: MCPServer) => {
 };
 
 const hasServerConfig = (server: MCPServer) => Boolean(server.transport === "stdio" || server.url || server.spec_path);
+
+const saveSettings = async (
+  accessToken: string,
+  payload: EditServerChanges | null,
+  current: MCPServer,
+): Promise<{ kind: "saved"; server: MCPServer } | { kind: "rejected"; error: unknown } | { kind: "unconfirmed" }> => {
+  if (payload === null) return { kind: "saved", server: current };
+  try {
+    return { kind: "saved", server: await updateMCPServer(accessToken, payload) };
+  } catch (error: unknown) {
+    const clientError = error instanceof ApiError && error.status >= 400 && error.status < 500;
+    return clientError && error.status !== 408 ? { kind: "rejected", error } : { kind: "unconfirmed" };
+  }
+};
 
 const ServerEditForm: React.FC<MCPServerEditProps> = ({
   mcpServer: latest,
@@ -763,7 +783,14 @@ const ServerEditForm: React.FC<MCPServerEditProps> = ({
       toast.fromError(t(DUPLICATE_IDENTIFIER_MESSAGE_KEY));
       return;
     }
-    let updating = false;
+    const updateFailed = (error: unknown) => {
+      const reason = mcpSubmitErrorReason(error);
+      toast.fromError(
+        reason
+          ? t("mcpServers.serverEdit.toasts.updateFailedWithReason", { reason })
+          : t("mcpServers.serverEdit.toasts.updateFailed"),
+      );
+    };
     try {
       const uiState = {
         dcrClient: dcrClientRef.current,
@@ -799,29 +826,44 @@ const ServerEditForm: React.FC<MCPServerEditProps> = ({
       const conflict = t("mcpServers.serverEdit.toasts.conflict");
       if (payload === "conflict" || (oauthTokenResponse?.access_token && reauthorize)) return toast.error(conflict);
       const local = current === opened ? payload : delta(opened);
-      const expected = { ...opened, ...(local !== "conflict" && local) };
-      if (local && local !== "conflict" && "alias" in local) {
-        expected.alias = (expected.alias || expected.server_name)?.replaceAll(" ", "_");
+      if (local === "conflict") return toast.error(conflict);
+      const proposed = { ...opened, ...local };
+      const expected = {
+        ...proposed,
+        ...(local && "alias" in local && { alias: (proposed.alias || proposed.server_name)?.replaceAll(" ", "_") }),
+        ...(proposed.tool_name_to_display_name === null && { tool_name_to_display_name: {} }),
+        ...(proposed.tool_name_to_description === null && { tool_name_to_description: {} }),
+      };
+      const result = await saveSettings(accessToken, payload, current);
+      if (result.kind === "unconfirmed") {
+        unconfirmed.current = true;
+        return toast.error(t("mcpServers.serverEdit.toasts.unconfirmed"));
       }
-      if (expected.tool_name_to_display_name === null) expected.tool_name_to_display_name = {};
-      if (expected.tool_name_to_description === null) expected.tool_name_to_description = {};
-      updating = payload !== null;
-      const updated = payload === null ? current : await updateMCPServer(accessToken, payload);
-      updating = false;
+      if (result.kind === "rejected") return updateFailed(result.error);
+      const updated = result.server;
 
       // Persist the token staged via "Authorize & Fetch" (mirrors the create flow's
       // commit-on-submit): OBO writes the per-user token to the DB; legacy passthrough and the
       // client-forwarded modes (true_passthrough / oauth_delegate) keep it in sessionStorage and
       // never in the server row. M2M/static auth resolve server-side and need neither.
       if (oauthTokenResponse?.access_token) {
-        if (!isSameSession()) throw new Error(t("controlPlane.dataplaneChanged"));
+        if (!isSameSession()) return toast.error(t("controlPlane.dataplaneChanged"));
+        const tokenFailed = (message: string) => {
+          const attempt = { form: built.payload, server: updated, source: latest, expected };
+          if (payload !== null) setRetry(attempt);
+          toast.fromError(
+            message
+              ? t("mcpServers.serverEdit.toasts.persistTokenFailedWithReason", { reason: message })
+              : t("mcpServers.serverEdit.toasts.persistTokenFailed"),
+          );
+        };
+        if (identity(updated) !== identity(expected)) return tokenFailed(conflict);
         const oauthMode = getMcpOAuthMode({
           auth_type: values.auth_type,
           oauth2_flow: isM2MFlow ? MCP_OAUTH2_FLOW_M2M : null,
           delegate_auth_to_upstream: Boolean(values.delegate_auth_to_upstream ?? mcpServer.delegate_auth_to_upstream),
         });
         try {
-          if (identity(updated) !== identity(expected)) throw new Error(conflict);
           if (oauthMode === "authorization_code") {
             const scope = oauthTokenResponse.scope;
             const oauthCredentialPayload = {
@@ -840,15 +882,7 @@ const ServerEditForm: React.FC<MCPServerEditProps> = ({
             setToken(mcpServer.server_id, browserHeldToken, userID);
           }
         } catch (error: unknown) {
-          const attempt = { form: built.payload, server: updated, source: latest, expected };
-          if (payload !== null) setRetry(attempt);
-          const message = error instanceof Error ? error.message : "";
-          toast.fromError(
-            message
-              ? t("mcpServers.serverEdit.toasts.persistTokenFailedWithReason", { reason: message })
-              : t("mcpServers.serverEdit.toasts.persistTokenFailed"),
-          );
-          return;
+          return tokenFailed(error instanceof Error ? error.message : "");
         }
       }
 
@@ -856,20 +890,8 @@ const ServerEditForm: React.FC<MCPServerEditProps> = ({
       else toast.success(t("mcpServers.serverEdit.toasts.updated"));
       setAppMayNotMatchUpstream(false);
       onSuccess(updated);
-    } catch (error: any) {
-      if (
-        updating &&
-        !(error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408)
-      ) {
-        unconfirmed.current = true;
-        return toast.error(t("mcpServers.serverEdit.toasts.unconfirmed"));
-      }
-      const reason = mcpSubmitErrorReason(error);
-      toast.fromError(
-        reason
-          ? t("mcpServers.serverEdit.toasts.updateFailedWithReason", { reason })
-          : t("mcpServers.serverEdit.toasts.updateFailed"),
-      );
+    } catch (error: unknown) {
+      updateFailed(error);
     }
   };
 
