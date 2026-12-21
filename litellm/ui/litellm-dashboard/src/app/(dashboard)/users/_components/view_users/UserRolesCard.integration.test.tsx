@@ -52,6 +52,13 @@ describe("UserRolesCard", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([".", ".."])("does not treat a route segment %s as an assignment list", async (userId) => {
+    renderWithProviders(<UserRolesCard userId={userId} />);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Remove/ })).not.toBeInTheDocument();
+    expect(writes).not.toHaveBeenCalled();
+  });
+
   it("adds a role the user does not hold yet and shows it", async () => {
     const user = userEvent.setup();
     renderWithProviders(<UserRolesCard userId="ann" />);

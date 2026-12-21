@@ -110,6 +110,8 @@ class ServerSettings(Protocol):
     @property
     def auth_type(self) -> str | None: ...
     @property
+    def oauth2_flow(self) -> str | None: ...
+    @property
     def spec_path(self) -> str | None: ...
     @property
     def command(self) -> str | None: ...
@@ -140,7 +142,7 @@ def _forwards_a_key(server: ServerSettings, key_header: str | None) -> bool:
 
 def _sets_admin_only(server: ServerSettings) -> bool:
     nested: Final = server.credentials or {}
-    return any(getattr(server, name, None) or nested.get(name) for name in PROXY_ADMIN_ONLY)
+    return any(getattr(server, name, None) or nested.get(name) is not None for name in PROXY_ADMIN_ONLY)
 
 
 def gateway_only(server: ServerSettings, key_header: str | None) -> bool:
@@ -148,6 +150,7 @@ def gateway_only(server: ServerSettings, key_header: str | None) -> bool:
     return (
         server.transport not in _REMOTE
         or server.auth_type not in _AUTH_TYPES
+        or server.oauth2_flow == "client_credentials"
         or _sets_admin_only(server)
         or _forwards_a_key(server, key_header)
     )
