@@ -1847,13 +1847,11 @@ if MCP_AVAILABLE:
         """
         Admin-only endpoint to view all user-submitted MCP servers pending review.
         """
-        reviews: Final = not _user_is_full_admin(user_api_key_dict) and await roles.holds(
-            Permission.MCP_SUBMISSION_READ
-        )
-        if not reviews and user_api_key_dict.user_role not in (
+        admin_view: Final = user_api_key_dict.user_role in (
             LitellmUserRoles.PROXY_ADMIN,
             LitellmUserRoles.PROXY_ADMIN_VIEW_ONLY,
-        ):
+        )
+        if not admin_view:
             await require(
                 user_api_key_dict,
                 roles,
@@ -1867,8 +1865,12 @@ if MCP_AVAILABLE:
         prisma_client: Final = get_prisma_client_or_throw("Database not connected. Connect a database to your proxy")
 
         submissions: Final = await get_mcp_submissions(prisma_client)
+        reviews: Final = not admin_view or (
+            user_api_key_dict.user_role == LitellmUserRoles.PROXY_ADMIN_VIEW_ONLY
+            and Permission.MCP_SUBMISSION_READ in await _supplemental_view(roles)
+        )
         by_role: Final = [submission_for_role(item) for item in submissions.items] if reviews else []
-        if reviews and user_api_key_dict.user_role != LitellmUserRoles.PROXY_ADMIN_VIEW_ONLY:
+        if not admin_view:
             return submissions.model_copy(update={"items": by_role})
         submissions.items = _redact_mcp_credentials_list(submissions.items)
         if not _user_is_full_admin(user_api_key_dict):
@@ -4099,17 +4101,18 @@ if MCP_AVAILABLE:
     ):
         """Return toolsets the calling key is allowed to access."""
         prisma_client: Final = get_prisma_client_or_throw("Database not connected. Connect a database to your proxy")
-        if not _is_restricted_virtual_key_request(user_api_key_dict) and await roles.holds(Permission.MCP_TOOLSET_READ):
+        admin_view: Final = user_api_key_has_admin_view(user_api_key_dict)
+        op: Final = user_api_key_dict.object_permission if admin_view else None
+        admin_ids: Final = op.mcp_toolsets if op is not None else None
+        if admin_view and not admin_ids:
             return await list_mcp_toolsets(prisma_client)
-        if user_api_key_has_admin_view(user_api_key_dict):
-            op: Final = user_api_key_dict.object_permission
-            if op is None or not op.mcp_toolsets:
-                return await list_mcp_toolsets(prisma_client)
-            return await list_mcp_toolsets(prisma_client, toolset_ids=op.mcp_toolsets)
-        granted: Final = await granted_toolset_ids(user_api_key_dict)
+        granted: Final = admin_ids if admin_view else sorted(await granted_toolset_ids(user_api_key_dict))
+        restricted: Final = _is_restricted_virtual_key_request(user_api_key_dict)
+        if not restricted and Permission.MCP_TOOLSET_READ in await _supplemental_view(roles):
+            return await list_mcp_toolsets(prisma_client)
         if not granted:
             return []
-        return await list_mcp_toolsets(prisma_client, toolset_ids=sorted(granted))
+        return await list_mcp_toolsets(prisma_client, toolset_ids=granted)
 
     @router.get(
         "/toolset/{toolset_id}",
