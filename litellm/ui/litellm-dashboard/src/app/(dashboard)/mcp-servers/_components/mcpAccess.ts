@@ -32,9 +32,11 @@ export const canDecideSubmission = (
   { approval_status, submitted_by }: Pick<MCPServer, "approval_status" | "submitted_by">,
   { isAdmin, canDecideSubmissions }: Pick<McpPageAccess, "isAdmin" | "canDecideSubmissions">,
   userId: string | null,
-): boolean =>
-  isAdmin ||
-  (canDecideSubmissions && approval_status === "pending_review" && !!submitted_by && submitted_by !== userId);
+): boolean => {
+  if (isAdmin) return true;
+  const submittedByAnotherUser = !!submitted_by && submitted_by !== userId;
+  return canDecideSubmissions && approval_status === "pending_review" && submittedByAnotherUser;
+};
 
 const GROUP_FIELDS: Readonly<Record<Exclude<EditGroup, "connection">, readonly string[]>> = {
   limits: ["rpm", "max_concurrent_requests"],

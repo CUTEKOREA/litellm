@@ -113,6 +113,8 @@ const StaticHeadersFieldArray: React.FC = () => {
   );
 };
 
+const hasHiddenHeaders = (server: MCPServer | null) => Object.values(server?.static_headers ?? {}).includes("[hidden]");
+
 const MCPPermissionManagement: React.FC<MCPPermissionManagementProps> = ({
   availableAccessGroups,
   canShare = true,
@@ -390,9 +392,7 @@ const MCPPermissionManagement: React.FC<MCPPermissionManagementProps> = ({
                 </SimpleTooltip>
               </span>
             </FieldLabel>
-            <LockableSection
-              group={Object.values(mcpServer?.static_headers ?? {}).includes("[hidden]") ? "proxy_admin" : "connection"}
-            >
+            <LockableSection group={hasHiddenHeaders(mcpServer) ? "proxy_admin" : "connection"}>
               <StaticHeadersFieldArray />
             </LockableSection>
           </Field>
