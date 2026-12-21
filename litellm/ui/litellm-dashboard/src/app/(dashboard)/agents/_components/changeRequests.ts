@@ -26,12 +26,12 @@ const pageOptions = {
   getNextPageParam: (page: components["schemas"]["AgentChangePage"]) => page.next_cursor,
 };
 
-export function useManagedAgents(target?: string) {
+export function useManagedAgents(target?: string, team?: string) {
   const { accessToken } = useAuthorized();
-  const options = { ...readOptions, queryKey: ["agentChangeTargets"] };
+  const options = { ...readOptions, enabled: team !== "", queryKey: ["agentChangeTargets", team] };
   return useQuery({
     ...options,
-    queryFn: async () => (await getAgentsList(accessToken ?? "", false)).agents.filter(managed),
+    queryFn: async () => (await getAgentsList(accessToken ?? "", false, team)).agents.filter(managed),
     // A newly granted agent can take several seconds to reach every worker.
     refetchInterval: ({ state }) => {
       if (target === undefined || state.status !== "success" || state.dataUpdateCount > 4) return false;

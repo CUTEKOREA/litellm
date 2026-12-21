@@ -11,6 +11,11 @@ import type { ChangeDetail, ManagedAgent } from "./changeRequests";
 const session = vi.hoisted(() => ({ userId: "admin", userRole: "Admin", isViewOnly: false, accessToken: "token" }));
 vi.mock("@/app/(dashboard)/hooks/useAuthorized", () => ({ default: () => session }));
 
+const control = vi.hoisted(() => ({ selected: "" }));
+vi.mock("@/contexts/ControlPlaneContext", () => ({
+  useControlPlane: () => (control.selected ? control : null),
+}));
+
 const agent: ManagedAgent = {
   agent_name: "Catalog",
   agent_id: "a",
@@ -82,6 +87,7 @@ const initialServer = {
   agents: [agent] as ManagedAgent[] | null,
   teams: [team] as Team[] | null,
   ready: Promise.resolve(),
+  teamAgents: undefined as ((team: string | null) => Promise<Response>) | undefined,
 };
 const server = { ...initialServer };
 const asMember = () => Object.assign(session, { userId: "member", userRole: "Internal User" });
@@ -115,6 +121,9 @@ beforeEach(() => {
     const request = new Request(url instanceof Request ? url : new URL(String(url), window.location.origin), init);
     const { pathname, search } = new URL(request.url);
     const body = await request.text();
+    if (pathname.endsWith("/v1/agents") && server.teamAgents) {
+      return server.teamAgents(new URL(request.url).searchParams.get("proposal_team_id"));
+    }
     await server.ready;
     return surroundings(pathname) ?? requested(request.method, pathname + search, body ? JSON.parse(body) : null);
   });
@@ -124,6 +133,7 @@ beforeEach(() => {
 afterEach(() => {
   registerAuthTokenGetter(() => null);
   registerBaseUrlGetter(() => "");
+  control.selected = "";
   vi.unstubAllGlobals();
   requested.mockReset();
   onDeployed.mockReset();
@@ -140,6 +150,15 @@ describe("agent change requests", () => {
     await waitFor(() => expect(testQueryClient.isFetching()).toBe(0));
     expect(container).toBeEmptyDOMElement();
     expect(requested).not.toHaveBeenCalled();
+  });
+
+  it("shows a control plane writer their personal queue on a member dataplane", async () => {
+    control.selected = "east";
+    requested.mockImplementationOnce(() => Response.json({ user_id: "member", user_role: "internal_user" }));
+    renderWithProviders(ui);
+    expect(await screen.findByRole("button", { name: "My proposals" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Version history" })).not.toBeInTheDocument();
+    expect(requested).toHaveBeenCalledWith("GET", "/management/v1/users/me", null);
   });
 
   it("sends a rejected suggestion again with the author's edits", async () => {
@@ -260,6 +279,38 @@ describe("agent change requests", () => {
     await waitFor(() => expect(requested).toHaveBeenCalledWith("POST", `${root}/p/withdraw`, null));
     expect(await screen.findByRole("heading", { name: /Withdrawn/ })).toBeInTheDocument();
     expect(onDeployed).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Back to list" }));
+    expect(await screen.findByRole("combobox", { name: "Status" })).toHaveValue("proposed");
+  });
+
+  it("keeps only the selected team's grant when the previous request finishes late", async () => {
+    const user = userEvent.setup();
+    asMember();
+    const slow = Promise.withResolvers<void>();
+    server.teams = [team, { ...team, team_id: "b", team_alias: "Billing" }];
+    server.teamAgents = async (id) => {
+      if (id === "t") await slow.promise;
+      return Response.json(id === "t" ? [agent] : [{ ...agent, agent_id: "b", agent_name: "Billing only" }]);
+    };
+    renderWithProviders(ui, { searchParams: { changes: "propose" } });
+    const picker = await screen.findByRole("combobox", { name: "Team" });
+    expect(screen.queryByRole("option", { name: /Billing only/ })).not.toBeInTheDocument();
+    await user.selectOptions(picker, "t");
+    await user.selectOptions(picker, "b");
+    const billing = await screen.findByRole("option", { name: /Billing only/ });
+    await act(async () => slow.resolve());
+    expect(screen.queryByRole("option", { name: /Catalog/ })).not.toBeInTheDocument();
+    const agents = screen.getByRole("combobox", { name: "Agent" });
+    await user.selectOptions(agents, billing);
+    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "my edit" } });
+    await user.selectOptions(agents, "");
+    await user.selectOptions(agents, billing);
+    expect(screen.getByLabelText("Description")).toHaveValue("my edit");
+    await user.selectOptions(picker, "t");
+    await screen.findByRole("option", { name: /Catalog/ });
+    expect(agents).toHaveValue("");
+    expect(screen.queryByRole("option", { name: /Billing only/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Submit for review" })).toBeDisabled();
   });
 
   it("proposes a new agent for the chosen team", async () => {
@@ -271,8 +322,24 @@ describe("agent change requests", () => {
     fireEvent.change(screen.getByLabelText("Model"), { target: { value: "gpt-5" } });
     expect(screen.getByRole("button", { name: "Submit for review" })).toBeDisabled();
     await user.selectOptions(screen.getByRole("combobox", { name: "Team" }), "t");
+    expect(screen.getByRole("button", { name: "Submit for review" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("New upstream URL"), { target: { value: "https://example.com/api" } });
+    await user.click(screen.getByLabelText("Supports streaming"));
     await user.click(screen.getByRole("button", { name: "Submit for review" }));
-    const change = { agent_name: "Billing", litellm_params: { model: "gpt-5" } };
+    const change = {
+      agent_name: "Billing",
+      litellm_params: { model: "gpt-5" },
+      agent_card_params: {
+        name: "Billing",
+        version: "1.0.0",
+        description: "",
+        capabilities: { streaming: true },
+        skills: [],
+        defaultInputModes: ["text"],
+        defaultOutputModes: ["text"],
+        url: "https://example.com/api",
+      },
+    };
     const sent = { resource_type: "agent", team_id: "t", change };
     await waitFor(() => expect(requested).toHaveBeenCalledWith("POST", root, sent));
   });
@@ -290,7 +357,10 @@ describe("agent change requests", () => {
     expect(requested).not.toHaveBeenCalled();
     await user.selectOptions(await screen.findByRole("combobox", { name: "Team" }), "t");
     expect(screen.queryByRole("option", { name: /Blocked|Other/ })).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByRole("combobox", { name: "Agent" }), "a");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Agent" }),
+      await screen.findByRole("option", { name: /Catalog/ }),
+    );
     fireEvent.change(screen.getByLabelText("Description"), { target: { value: "after" } });
     fireEvent.change(screen.getByLabelText("Cost per query"), { target: { value: "0" } });
     respond({ actions: ["withdraw"], diff: null });
@@ -318,7 +388,10 @@ describe("agent change requests", () => {
     asMember();
     renderWithProviders(ui, { searchParams: { changes: "propose" } });
     await user.selectOptions(await screen.findByRole("combobox", { name: "Team" }), "t");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Agent" }), "a");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Agent" }),
+      await screen.findByRole("option", { name: /Catalog/ }),
+    );
     fireEvent.change(screen.getByLabelText("Description"), { target: { value: "my draft" } });
     const stale = { code: "stale_version", message: "Reload the agent.", current_version: 4 };
     requested.mockImplementationOnce(() => Response.json({ detail: stale }, { status: 409 }));
@@ -363,7 +436,10 @@ describe("agent change requests", () => {
     asMember();
     renderWithProviders(ui, { searchParams: { changes: "propose" } });
     await user.selectOptions(await screen.findByRole("combobox", { name: "Team" }), "t");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Agent" }), "a");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Agent" }),
+      await screen.findByRole("option", { name: /Catalog/ }),
+    );
     fireEvent.change(screen.getByLabelText("Description"), { target: { value: "my draft" } });
     requested.mockImplementationOnce(() => Response.json({ detail: refusal }, { status }));
     await user.click(screen.getByRole("button", { name: "Submit for review" }));
@@ -380,7 +456,10 @@ describe("agent change requests", () => {
     asMember();
     renderWithProviders(ui, { searchParams: { changes: "propose" } });
     await user.selectOptions(await screen.findByRole("combobox", { name: "Team" }), "t");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Agent" }), "a");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Agent" }),
+      await screen.findByRole("option", { name: /Catalog/ }),
+    );
     fireEvent.change(screen.getByLabelText("Description"), { target: { value: "my draft" } });
     requested.mockImplementationOnce(() => Response.json({}, { status: 502 }));
     await user.click(screen.getByRole("button", { name: "Submit for review" }));
@@ -396,6 +475,7 @@ describe("agent change requests", () => {
     asMember();
     server.agents = [];
     renderWithProviders(ui, { searchParams: { changes: "propose" } });
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Team" }), "t");
     fireEvent.change(await screen.findByLabelText("Agent name"), { target: { value: "my draft" } });
     server.agents = [agent];
     await screen.findByRole("option", { name: /Catalog/ }, { timeout: 4000 });
@@ -419,6 +499,7 @@ describe("agent change requests", () => {
     asMember();
     server.agents = null;
     renderWithProviders(ui, { searchParams: { changes: "propose" } });
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Team" }), "t");
     fireEvent.change(await screen.findByLabelText("Description"), { target: { value: "my draft" } });
     server.agents = [agent];
     const slow = Promise.withResolvers<void>();

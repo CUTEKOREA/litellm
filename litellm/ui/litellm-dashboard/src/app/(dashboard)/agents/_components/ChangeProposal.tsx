@@ -3,17 +3,17 @@ import { useTranslation } from "react-i18next";
 import { useTeams } from "@/app/(dashboard)/hooks/teams/useTeams";
 import { Button } from "@/components/ui/button";
 import { type ChangeDetail, useManagedAgents } from "./changeRequests";
-import { ProposalEditor, type ProposalProps } from "./ProposalEditor";
+import { ProposalEditor, type CachedDraft, type ProposalProps } from "./ProposalEditor";
 
-function useTarget(earlier?: ChangeDetail) {
+function useTarget(team: string, earlier?: ChangeDetail) {
   const [target, setTarget] = useState(earlier?.made_from != null ? earlier.resource_id : "");
-  const list = useManagedAgents(target);
+  const list = useManagedAgents(target, team);
   const agents = list.data ?? [];
   const found = agents.find((agent) => agent.agent_id === target);
   // A worker that has not loaded the agent yet leaves it out of the list, which must not cost the member their draft.
-  const [known, setKnown] = useState(found);
-  if (found && found !== known) setKnown(found);
-  const selected = found ?? (known?.agent_id === target ? known : undefined);
+  const [known, setKnown] = useState({ team, agent: found });
+  if (found && (found !== known.agent || team !== known.team)) setKnown({ team, agent: found });
+  const selected = found ?? (known.team === team && known.agent?.agent_id === target ? known.agent : undefined);
   return { list, agents, target, setTarget, selected, unlisted: Boolean(target && !found) };
 }
 
@@ -21,14 +21,18 @@ export function ChangeProposal(props: ProposalProps & { userId: string }) {
   const { t } = useTranslation("translation", { keyPrefix: "agents.changes" });
   const { userId, earlier } = props;
   const teams = useTeams();
-  const { list, agents, target, setTarget, selected, unlisted } = useTarget(earlier);
-  const reload = () => void list.refetch();
   const [team, setTeam] = useState(earlier?.team_id ?? "");
   const available = teams.data?.filter(
     (row) => !row.blocked && row.members_with_roles?.some((m) => m.user_id === userId),
   );
+  const activeTeam = available?.some((row) => row.team_id === team) ? team : "";
+  const { list, agents, target, setTarget, selected, unlisted } = useTarget(activeTeam, earlier);
+  const reload = () => void list.refetch();
+  const [drafts, setDrafts] = useState(new Map<string, CachedDraft>());
+  const draftKey = target ? JSON.stringify([activeTeam, target]) : "";
   const missing = Boolean(target && !selected);
-  const showRetry = !selected && (target || list.isError);
+  const showRetry = activeTeam && !selected && (list.isError || (unlisted && list.isFetched));
+  const canReload = activeTeam && !target && !list.isError;
   if (teams.isError && !teams.data) {
     return (
       <div role="alert">
@@ -39,7 +43,7 @@ export function ChangeProposal(props: ProposalProps & { userId: string }) {
       </div>
     );
   }
-  if (!available || !list.isFetched) return <p role="status">{t("loading")}</p>;
+  if (!available) return <p role="status">{t("loading")}</p>;
   if (!available.length) return <p role="alert">{t("noTeams")}</p>;
   return (
     <div className="grid min-w-0 grid-cols-1 gap-4">
@@ -47,8 +51,11 @@ export function ChangeProposal(props: ProposalProps & { userId: string }) {
         {t("team")}
         <select
           className="h-9 w-full min-w-0 rounded-md border bg-background py-1 pr-8 pl-2 text-sm"
-          value={team}
-          onChange={(e) => setTeam(e.target.value)}
+          value={activeTeam}
+          onChange={(e) => {
+            setTeam(e.target.value);
+            if (!earlier) setTarget("");
+          }}
         >
           <option value="">{t("selectTeam")}</option>
           {available.map((row) => (
@@ -62,7 +69,7 @@ export function ChangeProposal(props: ProposalProps & { userId: string }) {
         {t("agent")}
         <select
           className="h-9 w-full min-w-0 rounded-md border bg-background py-1 pr-8 pl-2 text-sm"
-          disabled={Boolean(earlier)}
+          disabled={!activeTeam || !list.isFetched || Boolean(earlier)}
           value={target}
           onChange={(e) => setTarget(e.target.value)}
         >
@@ -75,7 +82,7 @@ export function ChangeProposal(props: ProposalProps & { userId: string }) {
           ))}
         </select>
       </label>
-      {!target && !list.isError && (
+      {canReload && (
         <Button variant="link" type="button" disabled={list.isFetching} onClick={reload}>
           {t("reload")}
         </Button>
@@ -90,12 +97,14 @@ export function ChangeProposal(props: ProposalProps & { userId: string }) {
       )}
       {!missing && (
         <ProposalEditor
-          key={target}
+          key={draftKey}
+          cached={drafts.get(draftKey)}
+          onDraft={(draft) => setDrafts((saved) => new Map(saved).set(draftKey, draft))}
           {...props}
           agent={selected}
           listFailed={list.isError || unlisted}
           onReload={reload}
-          team={available.some((row) => row.team_id === team) ? team : ""}
+          team={activeTeam}
         />
       )}
     </div>

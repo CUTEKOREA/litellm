@@ -13,7 +13,15 @@ export type ProposalProps = {
   onSuccess: (result: ChangeDetail) => void;
 };
 
-type EditorProps = ProposalProps & { agent?: ManagedAgent; team: string; listFailed: boolean; onReload: () => void };
+export type CachedDraft = { base?: ManagedAgent; draft: ReturnType<typeof proposalDraft> };
+type EditorProps = ProposalProps & {
+  cached?: CachedDraft;
+  onDraft: (value: CachedDraft) => void;
+  agent?: ManagedAgent;
+  team: string;
+  listFailed: boolean;
+  onReload: () => void;
+};
 
 function hasMoved(agent?: ManagedAgent, base?: ManagedAgent, earlier?: ChangeDetail) {
   if (!agent) return false;
@@ -55,8 +63,8 @@ function nextStep(action: ReturnType<typeof useChangeAction>, onReload: () => vo
 export function ProposalEditor(props: EditorProps) {
   const { agent, earlier, team, listFailed, onBusy, onSuccess, onReload } = props;
   const { t } = useTranslation("translation", { keyPrefix: "agents.changes" });
-  const [base, setBase] = useState(agent);
-  const [draft, setDraft] = useState(() => proposalDraft(base, earlier));
+  const base = props.cached?.base ?? agent;
+  const draft = props.cached?.draft ?? proposalDraft(base, earlier);
   const [accepted, setAccepted] = useState<number>();
   const action = useChangeAction(onSuccess);
   const moved = hasMoved(agent, base, earlier);
@@ -68,8 +76,7 @@ export function ProposalEditor(props: EditorProps) {
   function accept(checked: boolean) {
     setAccepted(checked ? agent?.version : undefined);
     if (!checked) return;
-    setDraft(rebasedDraft(draft, base, agent, earlier));
-    setBase(agent);
+    props.onDraft({ base: agent, draft: rebasedDraft(draft, base, agent, earlier) });
   }
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -83,24 +90,24 @@ export function ProposalEditor(props: EditorProps) {
   }
 
   function field(key: keyof typeof draft, type: "text" | "url" | "number" | "json" | "textarea" = "text") {
-    const props = {
+    const inputProps = {
       value: draft[key],
       disabled: action.busy,
       ...(type === "number" && { step: "any", min: 0 }),
       onChange: (e: React.ChangeEvent<HTMLTextAreaElement | HTMLInputElement>) =>
-        setDraft({ ...draft, [key]: e.target.value }),
+        props.onDraft({ base, draft: { ...draft, [key]: e.target.value } }),
     };
     return (
       <label className="grid min-w-0 gap-1">
         {t(`fields.${key}`)}
         {type === "json" || type === "textarea" ? (
           <Textarea
-            {...props}
+            {...inputProps}
             className={type === "json" ? "font-mono text-xs" : undefined}
             spellCheck={type !== "json"}
           />
         ) : (
-          <Input {...props} type={type} />
+          <Input {...inputProps} type={type} />
         )}
       </label>
     );
@@ -124,6 +131,19 @@ export function ProposalEditor(props: EditorProps) {
         <>
           {field("description", "textarea")}
           {field("url", "url")}
+          {!agent && (
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={draft.streaming === "true"}
+                disabled={action.busy}
+                onChange={(event) =>
+                  props.onDraft({ base, draft: { ...draft, streaming: String(event.target.checked) } })
+                }
+              />
+              {t("fields.streaming")}
+            </label>
+          )}
         </>
       )}
       <div className="grid gap-3 sm:grid-cols-2">

@@ -5800,10 +5800,14 @@ export const getMajorAirlines = async (accessToken: string) => {
   }
 };
 
-export const getAgentsList = async (accessToken: string, healthCheck: boolean = false): Promise<AgentsResponse> => {
+export const getAgentsList = async (
+  accessToken: string,
+  healthCheck: boolean = false,
+  proposalTeamId?: string,
+): Promise<AgentsResponse> => {
   const { data } = await fetchClient.GET("/v1/agents", {
     headers: { [globalLitellmHeaderName]: `Bearer ${accessToken}` },
-    params: { query: { health_check: healthCheck } },
+    params: { query: { health_check: healthCheck, proposal_team_id: proposalTeamId } },
   });
   if (!data) throw new Error("Agent list response is empty");
   return { agents: data.map(toAgent) };
