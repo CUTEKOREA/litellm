@@ -123,6 +123,16 @@ describe("CreateMCPServer", () => {
     expect(screen.getByText("Add New MCP Server")).toBeInTheDocument();
   });
 
+  it.each(["OAuth", "True Pass-Through (no LiteLLM auth)"])(
+    "keeps temporary authorization disabled when submitting %s for review",
+    async (method) => {
+      render(<CreateMCPServer {...defaultProps} addsDirectly={false} />);
+      await selectOption("Transport Type", "Streamable HTTP");
+      await selectOption("Authentication", method);
+      expect(await screen.findByRole("button", { name: /Authorize & Fetch/ })).toBeDisabled();
+    },
+  );
+
   // The modal DOES render for a non-admin; it retitles and routes the submit to the review endpoint.
   // The assertion this replaced only checked that the admin title was absent, which passed for the
   // wrong reason and left the whole non-admin submission path uncovered.

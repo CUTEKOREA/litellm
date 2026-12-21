@@ -15,6 +15,7 @@ import { useCanEdit } from "./LockableSection";
 import { useControlPlane } from "@/contexts/ControlPlaneContext";
 
 interface PassthroughOAuthFlow {
+  forReview?: boolean;
   startOAuthFlow: () => void | Promise<void>;
   status: string;
   error: string | null;
@@ -49,7 +50,7 @@ export default function PassthroughAuthorizeSection({
   savedAuthType,
   removeStoredApp = false,
   onRemoveStoredAppChange,
-  appMayNotMatchUpstream = false,
+  appMayNotMatchUpstream,
 }: {
   authType?: string | null;
   oauthFlow: PassthroughOAuthFlow;
@@ -62,7 +63,7 @@ export default function PassthroughAuthorizeSection({
 }) {
   const { t } = useTranslation();
   const canManageSecrets = useCanEdit("proxy_admin");
-  const roleRestriction = canManageSecrets ? undefined : t("mcpServers.serverEdit.oauthAdmin");
+  const roleRestriction = canManageSecrets && !oauthFlow.forReview ? undefined : t("mcpServers.serverEdit.oauthAdmin");
   const unavailableReason = useControlPlane() ? t("controlPlane.actionUnavailable") : roleRestriction;
   if (!isClientForwardedTokenMode(authType)) return null;
   const authorizeButtonLabels: Record<string, string> = {

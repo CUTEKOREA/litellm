@@ -28,6 +28,7 @@ import { useCanEdit } from "./LockableSection";
 import { useControlPlane } from "@/contexts/ControlPlaneContext";
 
 interface OAuthFlowStatus {
+  forReview?: boolean;
   startOAuthFlow: () => void;
   status: string;
   error: string | null;
@@ -92,7 +93,7 @@ const OAuthFormFields: React.FC<OAuthFormFieldsProps> = ({
   const { t } = useTranslation();
   const oauthFlowItems = OAUTH_FLOW_ITEMS.map((item) => ({ value: item.value, label: t(item.labelKey) }));
   const canManageSecrets = useCanEdit("proxy_admin");
-  const roleRestriction = canManageSecrets ? undefined : t("mcpServers.serverEdit.oauthAdmin");
+  const roleRestriction = canManageSecrets && !oauthFlow?.forReview ? undefined : t("mcpServers.serverEdit.oauthAdmin");
   const unavailableReason = useControlPlane() ? t("controlPlane.actionUnavailable") : roleRestriction;
   const requiredWhenCreating = (message: string) =>
     isEditing ? undefined : { validate: { required: requiredRule(message) } };
