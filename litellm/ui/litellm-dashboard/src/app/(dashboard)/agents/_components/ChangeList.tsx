@@ -61,6 +61,7 @@ export function ChangeList({
           key={row.id}
           className="grid min-w-0 gap-1 rounded-md border p-3 text-left break-all hover:bg-muted focus-visible:ring-2"
           autoFocus={selected === row.id}
+          onFocus={() => setSelected(undefined)}
           onClick={() => {
             setSelected(row.id);
             onSelect(row.id);

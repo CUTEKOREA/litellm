@@ -105,7 +105,7 @@ describe("proposal drafts", () => {
     const earlier = {
       made_from: 3,
       config: { litellm_params: { model: "obsolete" } },
-      suggested_change: { agent_card_params: { description: "new" } },
+      suggested_change: { agent_card_params: { description: "new", capabilities: { streaming: true } } },
     } as unknown as ChangeDetail;
     const latest = { ...agent, version: 4 };
     const draft = proposalDraft(latest, earlier);
@@ -129,7 +129,13 @@ describe("proposal drafts", () => {
   });
 
   it("renames a revised new agent everywhere, and keeps its other suggested values", () => {
-    const card = { name: "old name", description: "find items", url: "https://catalog.example", version: "2.0.0" };
+    const card = {
+      name: "old name",
+      description: "find items",
+      url: "https://catalog.example",
+      version: "2.0.0",
+      capabilities: { streaming: true },
+    };
     const suggested_change = { agent_name: "old name", agent_card_params: card };
     const earlier = { made_from: null, suggested_change } as unknown as ChangeDetail;
     const draft = { ...proposalDraft(undefined, earlier), name: "new name" };

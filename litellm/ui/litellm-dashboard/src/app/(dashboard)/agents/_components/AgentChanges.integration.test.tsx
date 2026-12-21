@@ -213,6 +213,24 @@ describe("agent change requests", () => {
     expect(requested).toHaveBeenCalledWith("GET", `${root}?status=rejected`, null);
   });
 
+  it("restores focus once and leaves it on the filter when the same proposal appears again", async () => {
+    const user = userEvent.setup();
+    asMember();
+    renderWithProviders(ui, { searchParams: { changes: "queue" } });
+    await user.click(await screen.findByRole("button", { name: /a · t/ }));
+    await user.click(await screen.findByRole("button", { name: "Back to list" }));
+    expect(await screen.findByRole("button", { name: /a · t/ })).toHaveFocus();
+
+    const filter = screen.getByRole("combobox", { name: "Status" });
+    const slow = Promise.withResolvers<void>();
+    server.ready = slow.promise;
+    await user.selectOptions(filter, "proposed");
+    await waitFor(() => expect(screen.queryByRole("button", { name: /a · t/ })).not.toBeInTheDocument());
+    await act(async () => slow.resolve());
+    expect(await screen.findByRole("button", { name: /a · t/ })).toBeInTheDocument();
+    expect(filter).toHaveFocus();
+  });
+
   it("updates the agent when browser navigation leaves a pending deployment without reopening the review", async () => {
     const user = userEvent.setup();
     const view = (searchParams: Record<string, string>) => (
