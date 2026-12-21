@@ -94180,7 +94180,10 @@ export interface operations {
     };
     approve_mcp_server_submission_v1_mcp_server__server_id__approve_put: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Delegated reviewers must send updated_at from the submission they saw. */
+                expected_updated_at?: string | null;
+            };
             header?: never;
             path: {
                 server_id: string;
@@ -94376,7 +94379,10 @@ export interface operations {
     };
     reject_mcp_server_submission_v1_mcp_server__server_id__reject_put: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Delegated reviewers must send updated_at from the submission they saw. */
+                expected_updated_at?: string | null;
+            };
             header?: never;
             path: {
                 server_id: string;
