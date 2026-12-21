@@ -39,6 +39,7 @@ describe("the group of a setting", () => {
     ["url", "connection"],
     ["credentials.client_id", "connection"],
     ["command", "proxy_admin"],
+    ["needs_oauth_client", "proxy_admin"],
     ["a_field_from_a_newer_release", "connection"],
   ])("puts %s in %s", (field, group) => {
     expect(groupOfField(field)).toBe(group);

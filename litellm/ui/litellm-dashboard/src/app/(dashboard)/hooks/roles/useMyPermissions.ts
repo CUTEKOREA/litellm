@@ -12,6 +12,7 @@ export const myPermissionsKeys = createQueryKeys("myPermissions");
 interface MyPermissions {
   readonly permissions: Permissions;
   readonly isError: boolean;
+  readonly isLoading: boolean;
 }
 
 const fetchMyPermissions = async (): Promise<Permissions> => {
@@ -22,10 +23,10 @@ const fetchMyPermissions = async (): Promise<Permissions> => {
 export const useMyPermissions = (): MyPermissions => {
   const { accessToken, userId } = useAuthorized();
   const controlPlane = useControlPlane();
-  const { data, isError } = useQuery({
+  const { data, isError, isLoading } = useQuery({
     queryKey: myPermissionsKeys.detail(userId ?? ""),
     queryFn: fetchMyPermissions,
     enabled: Boolean(accessToken) && !controlPlane,
   });
-  return { permissions: data ?? NO_PERMISSIONS, isError };
+  return { permissions: data ?? NO_PERMISSIONS, isError, isLoading };
 };
