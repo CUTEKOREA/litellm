@@ -2283,8 +2283,6 @@ if MCP_AVAILABLE:
                         detail="Unauthorized",
                         headers={"www-authenticate": upstream_www_authenticate},
                     )
-                if upstream_status == 403 and caller_headers:
-                    raise HTTPException(status_code=403, detail="Forbidden")
 
     def _get_authorization_header_from_scope(scope: Scope) -> str | None:
         """First ``Authorization`` header value in the ASGI scope, or None."""
@@ -2388,7 +2386,7 @@ if MCP_AVAILABLE:
             if caller_headers and session_id:
                 with contextlib.suppress(httpx.HTTPError):
                     await client.delete(
-                        str(resp.url), headers={**probe_headers, "Mcp-Session-Id": session_id}, timeout=timeout
+                        str(resp.url), headers={**probe_headers, "Mcp-Session-Id": session_id}, timeout=1.0
                     )
             return _probe_result(resp)
         except httpx.HTTPStatusError as exc:
