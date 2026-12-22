@@ -514,6 +514,48 @@ def test_github_copilot_messages_claude_rows_keep_their_anthropic_thinking_capab
     }
 
 
+_GOOGLE_CLOUD_ROUTE_FIELDS: Final = frozenset(
+    {
+        "litellm_provider",
+        "source",
+        "deprecation_date",
+        "deprecation_source",
+        "successor_model",
+        "supports_fast_mode",
+        "supports_speed",
+        "anthropic_provider_config",
+        "anthropic_chat_model_config",
+    }
+)
+
+
+def _claude_api_comparable(row: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+    entry: Final = row.get("provider_specific_entry")
+    regional: Final[JsonValue] = (
+        {key: value for key, value in entry.items() if key != "fast"} if isinstance(entry, dict) else entry
+    )
+    return {
+        **{key: value for key, value in row.items() if key not in _GOOGLE_CLOUD_ROUTE_FIELDS},
+        "provider_specific_entry": regional,
+    }
+
+
+def test_google_cloud_claude_rows_price_and_behave_like_their_claude_api_rows() -> None:
+    prices: Final = TypeAdapter(dict[str, dict[str, JsonValue]]).validate_json(PRICES_PATH.read_bytes())
+    claude_api_row_of: Final = {
+        key: key.removeprefix("anthropic_google_cloud/")
+        for key, row in prices.items()
+        if key.startswith("anthropic_google_cloud/") and "alias_of" not in row
+    }
+    assert {
+        "anthropic_google_cloud/claude-opus-5-6",
+        "anthropic_google_cloud/claude-sonnet-5-6",
+    } <= claude_api_row_of.keys()
+    assert {key: _claude_api_comparable(prices[key]) for key in claude_api_row_of} == {
+        key: _claude_api_comparable(prices[api_key]) for key, api_key in claude_api_row_of.items()
+    }
+
+
 def find_duplicate_keys(path: Path) -> list[str]:
     duplicates: list[str] = []
 
