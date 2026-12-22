@@ -171,13 +171,16 @@ def mounted_dataplane_routes() -> tuple["BaseRoute", ...]:
     from fastapi import FastAPI
 
     from litellm.proxy._lazy_features import LAZY_FEATURES, register_feature_routes
+    from litellm.proxy.agent_endpoints.change_request_route import ChangeRequestGatedRoute
     from litellm.proxy.management.roles.feature_flag import RolesGatedRoute
     from litellm.proxy.proxy_server import app
 
     lazy: Final = FastAPI()
     for feature in LAZY_FEATURES:
         register_feature_routes(lazy, feature, importlib.import_module(feature.module_path))
-    return tuple(route for route in (*app.routes, *lazy.routes) if not isinstance(route, RolesGatedRoute))
+    # A route that is switched off must not be listed, or the control plane would answer it differently.
+    gated: Final = (RolesGatedRoute, ChangeRequestGatedRoute)
+    return tuple(route for route in (*app.routes, *lazy.routes) if not isinstance(route, gated))
 
 
 def main() -> None:
