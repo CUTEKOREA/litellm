@@ -4660,6 +4660,7 @@ dependencies = [
  "mime_guess",
  "reqwest",
  "rstest",
+ "serde",
  "serde_json",
  "strum",
  "tokio",
