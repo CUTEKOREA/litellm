@@ -35,7 +35,7 @@ from litellm.constants import (
     MCP_PEEKED_BODY_SCOPE_KEY,
 )
 from litellm.exceptions import Timeout
-from litellm.litellm_core_utils.core_helpers import as_str_mapping
+from litellm.litellm_core_utils.core_helpers import as_str_mapping, loads_json_object
 from litellm.litellm_core_utils.url_utils import SSRFError, redirect_keeps_origin
 from litellm.llms.custom_httpx.http_handler import (
     AsyncHTTPHandler,
@@ -2394,6 +2394,12 @@ if MCP_AVAILABLE:
         finally:
             _current_probe.reset(probe_token)
 
+    async def _answered_initialize(response: httpx.Response) -> bool:
+        """Tell an MCP answer from a login page or a JSON-RPC error that also came back as a 200."""
+        if response.headers.get("content-type", "").startswith("text/event-stream"):
+            return True  # not read: an upstream may hold the stream open after answering
+        return "result" in (loads_json_object(await response.aread()) or {})
+
     async def _upstream_accepts_caller_headers(
         server: MCPServer,
         raw_headers: Mapping[str, str] | None,
@@ -2417,16 +2423,17 @@ if MCP_AVAILABLE:
         url: Final = server.url or ""
         client: Final = _probe_client(timeout)
         headers: Final = {"Accept": "application/json, text/event-stream", **caller_headers}
+        # An SSE stream path or an OpenAPI base URL is no initialize endpoint, so there only the status can tell
+        status_only: Final = server.transport == MCPTransport.sse or bool(server.spec_path)
         probe_token: Final = _current_probe.set(_Probe(url, caller_headers))
         try:
-            # Streamed because an upstream may hold its reply open after answering
             resp: Final[httpx.Response] = await client.post(
                 url=url, headers=headers, json=dict(_PROBE_PAYLOAD), timeout=timeout, stream=True
             )
+            accepted: Final = status_only or await _answered_initialize(resp)
         except httpx.HTTPStatusError as exc:
-            # An SSE stream path or an OpenAPI base URL takes no POST, so there these mean the caller got past auth
-            takes_no_post: Final = server.transport == MCPTransport.sse or bool(server.spec_path)
-            return takes_no_post and exc.response.status_code in (404, 405)
+            verbose_logger.debug("_upstream_accepts_caller_headers: %s answered %s", url, exc.response.status_code)
+            return status_only and exc.response.status_code in (404, 405)
         except (httpx.HTTPError, Timeout, ValueError, RuntimeError) as exc:
             verbose_logger.debug("_upstream_accepts_caller_headers: probe to %s failed (%s)", url, exc)
             return False
@@ -2436,7 +2443,7 @@ if MCP_AVAILABLE:
                 await resp.aclose()
                 if session_id:
                     await client.delete(str(resp.url), headers={**headers, "Mcp-Session-Id": session_id}, timeout=1.0)
-            return True
+            return accepted
         finally:
             _current_probe.reset(probe_token)
 

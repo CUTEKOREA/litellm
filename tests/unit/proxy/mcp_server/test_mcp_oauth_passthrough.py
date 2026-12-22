@@ -1558,10 +1558,13 @@ async def test_true_passthrough_sends_only_the_keyless_probe_when_the_upstream_d
         httpx.Response(405),
         httpx.Response(429),
         httpx.Response(503),
+        httpx.Response(200, html="<form>Sign in</form>"),
+        httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "error": {"code": -32001, "message": "bad key"}}),
+        httpx.Response(200),
         httpx.ReadTimeout,
         httpx.ConnectError,
     ],
-    ids=["400", "404", "405", "429", "503", "timeout", "connection-error"],
+    ids=["400", "404", "405", "429", "503", "login-page", "json-rpc-error", "empty-200", "timeout", "connection-error"],
 )
 @pytest.mark.asyncio
 async def test_true_passthrough_probe_keeps_the_challenge_unless_the_upstream_accepts_the_key(
@@ -1597,9 +1600,10 @@ class _ReplyHeldOpen(httpx.AsyncByteStream):
         (httpx.Response(404), {"transport": MCPTransport.sse}),
         (httpx.Response(405), {"spec_path": "https://upstream.example.com/openapi.json"}),
         (httpx.Response(404), {"spec_path": "https://upstream.example.com/openapi.json"}),
-        (httpx.Response(200, stream=_ReplyHeldOpen()), {}),
+        (httpx.Response(200, html="<p>API home</p>"), {"spec_path": "https://upstream.example.com/openapi.json"}),
+        (httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=_ReplyHeldOpen()), {}),
     ],
-    ids=["sse-405", "sse-404", "openapi-405", "openapi-404", "reply-held-open"],
+    ids=["sse-405", "sse-404", "openapi-405", "openapi-404", "openapi-200", "reply-held-open"],
 )
 @pytest.mark.asyncio
 async def test_true_passthrough_connects_a_valid_key_whatever_the_upstream_does_after_accepting_it(
