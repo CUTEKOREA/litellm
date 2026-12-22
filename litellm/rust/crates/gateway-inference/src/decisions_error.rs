@@ -12,6 +12,7 @@ use litellm_inference::Error as InferenceError;
 use litellm_llms::{Error as LlmError, ErrorDetail, base_llm::decisions::error::DecisionsRefusal};
 use litellm_python_compat::json::{dumps, from_json};
 use litellm_redaction::SecretRedactor;
+use litellm_router_core::FailureKind;
 use litellm_standard_logging::ExceptionClass;
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -79,6 +80,7 @@ static STANDALONE_403: LazyLock<Regex> = LazyLock::new(|| {
 #[derive(Debug, PartialEq)]
 pub(crate) struct DecisionsFailure {
     pub(crate) status: StatusCode,
+    class: Option<ExceptionClass>,
     message: String,
     kind: String,
     param: Option<String>,
@@ -91,6 +93,22 @@ fn tells_of_a_403(body: &str) -> bool {
 }
 
 impl DecisionsFailure {
+    /// The kind and status of an error answer the router picks its fallbacks by the exception
+    /// class of, `None` for one whose status tells it enough.
+    pub(crate) fn fallback_kind(
+        upstream: u16,
+        body: &str,
+        provider: &str,
+    ) -> Option<(FailureKind, u16)> {
+        let answered = Self::answered(upstream, body, provider);
+        let kind = match answered.class? {
+            ExceptionClass::ContextWindowExceeded => FailureKind::ContextWindowExceeded,
+            ExceptionClass::ContentPolicyViolation => FailureKind::ContentPolicyViolation,
+            _ => return None,
+        };
+        Some((kind, answered.status.as_u16()))
+    }
+
     /// `provider` is the provider of the deployment whose attempt raised `error`, and `failure` is
     /// `error` read as the exception the call's log names. `None` for a refusal, which names its
     /// own type, code and headers.
@@ -118,6 +136,10 @@ impl DecisionsFailure {
             return Self::answered(status, body, provider);
         }
         match (route, failure) {
+            (InferenceError::Auth(litellm_auth::Error::MissingApiKey { provider, .. }), _) => {
+                let message = format!("Missing API key for Decisions provider '{provider}'");
+                Self::raised_as(ExceptionClass::Authentication, status, &message)
+            }
             (InferenceError::Llm(LlmError::InvalidRequest(ErrorDetail::Decisions(refusal))), _) => {
                 Self::raised_as(refused_as(refusal), status, &refusal.to_string())
             }
@@ -162,6 +184,7 @@ impl DecisionsFailure {
     fn raised(status: u16, message: &str) -> Self {
         Self {
             status: StatusCode::from_u16(answerable(status)).unwrap_or(StatusCode::BAD_GATEWAY),
+            class: None,
             message: redacted(message),
             kind: openai_error_type(answerable(status)).to_owned(),
             param: None,
@@ -172,6 +195,7 @@ impl DecisionsFailure {
 
     fn raised_as(class: ExceptionClass, status: u16, message: &str) -> Self {
         Self {
+            class: Some(class),
             overflows_context: class == ExceptionClass::ContextWindowExceeded,
             ..Self::raised(status, &class.message(message))
         }
@@ -540,6 +564,8 @@ mod tests {
 
     use super::*;
     use crate::hooks::Refusal;
+
+    const LONG_PROMPT: &str = r#"{"error":{"message":"This model's maximum context length is 10","type":"invalid_request_error","param":"input","code":"context_length_exceeded"}}"#;
 
     fn answer(error: Error, provider: &str) -> (u16, Value) {
         let failure = CallFailure::from_error(&error, Some(provider), Some(TIMEOUT));
@@ -964,6 +990,58 @@ mod tests {
         let error = Error::Route(litellm_http::Error::upstream(status, body.into()).into());
 
         assert_eq!(answer(error, provider), (answered, expected));
+    }
+
+    #[rstest]
+    #[case::openai("openai", 400, LONG_PROMPT, Some((FailureKind::ContextWindowExceeded, 400)))]
+    #[case::gemini("gemini", 404, LONG_PROMPT, Some((FailureKind::ContextWindowExceeded, 400)))]
+    #[case::openrouter_by_status("openrouter", 400, LONG_PROMPT, None)]
+    #[case::typesafe_by_status("typesafe", 400, LONG_PROMPT, None)]
+    #[case::vertex_blocking("vertex_ai", 500, "The response was blocked.", Some((FailureKind::ContentPolicyViolation, 400)))]
+    #[case::azure_filtering(
+        "azure",
+        400,
+        r#"{"error":{"code":"content_filter","innererror":{"code":"ResponsibleAIPolicyViolation"}}}"#,
+        Some((FailureKind::ContentPolicyViolation, 400))
+    )]
+    #[case::openai_naming_a_policy_code(
+        "openai",
+        400,
+        r#"{"error":{"message":"x","code":"content_policy_violation"}}"#,
+        None
+    )]
+    #[case::a_rate_limit("openai", 429, "slow", None)]
+    fn the_fallback_follows_the_exception_python_raises(
+        #[case] provider: &str,
+        #[case] status: u16,
+        #[case] body: &str,
+        #[case] expected: Option<(FailureKind, u16)>,
+    ) {
+        assert_eq!(
+            DecisionsFailure::fallback_kind(status, body, provider),
+            expected
+        );
+    }
+
+    #[rstest]
+    fn a_missing_key_is_told_as_python_tells_it() {
+        let error = Error::Route(InferenceError::Auth(litellm_auth::Error::MissingApiKey {
+            provider: "nace",
+            environment_variable: "NACE_API_KEY",
+        }));
+
+        assert_eq!(
+            answer(error, "nace"),
+            (
+                401,
+                json!({
+                    "message": "litellm.AuthenticationError: Missing API key for Decisions provider 'nace'",
+                    "type": "authentication_error",
+                    "param": null,
+                    "code": "401",
+                })
+            )
+        );
     }
 
     #[rstest]
