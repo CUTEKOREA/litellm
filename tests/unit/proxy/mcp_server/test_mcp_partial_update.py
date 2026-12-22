@@ -1468,3 +1468,40 @@ async def test_issuer_edit_preserves_replacement_with_same_client_id(replacement
     assert credentials["dcr_server_url"] == "https://new.example/mcp"
     assert credentials.get("client_secret") == replacement.get("client_secret")
     assert credentials.get("token_endpoint_auth_method") == replacement.get("token_endpoint_auth_method")
+
+
+_FORM_CLIENT = {"client_id": "old-client", "dcr_issuer": "https://idp.example"}
+_REGISTERED_CLIENT = {**_FORM_CLIENT, "redirect_uris": ["https://old-gateway.example/callback"]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("server_issuer", [None, "https://idp.example"])
+@pytest.mark.parametrize(
+    "saved,submitted,keep_without_issuer,keep_with_issuer",
+    [
+        ({"client_id": "old-client"}, {"client_id": "new-client", "dcr_issuer": "https://idp.example"}, False, True),
+        (_REGISTERED_CLIENT, {"client_id": "new-client", "dcr_issuer": "https://idp.example"}, False, False),
+        (_FORM_CLIENT, {"client_id": "new-client", "dcr_issuer": "https://idp.example"}, True, True),
+        (_REGISTERED_CLIENT, {"client_id": "old-client", "dcr_issuer": "https://idp.example"}, True, True),
+        ({"client_id": "old-client"}, {"client_id": "old-client", "dcr_issuer": "https://idp.example"}, True, True),
+        ({"client_id": "old-client"}, {"client_id": "new-client"}, True, True),
+        ({}, {"client_id": "new-client", "dcr_issuer": "https://idp.example"}, True, True),
+    ],
+)
+async def test_form_client_replaces_registration_but_preserves_saved_form_fields(
+    saved, submitted, keep_without_issuer, keep_with_issuer, server_issuer
+):
+    stored = {**saved, "client_secret": "saved-secret", "token_endpoint_auth_method": "client_secret_basic"}
+    registration = {key: value for key, value in stored.items() if key not in ("client_id", "dcr_issuer")}
+    prisma = _mock_prisma()
+    row = _existing_row("oauth2", {**stored, "upstream_resource": "api://resource"})
+    row.issuer = server_issuer
+    prisma.db.litellm_mcpservertable.find_unique.return_value = row
+    request = UpdateMCPServerRequest(server_id="test-server", auth_type="oauth2", credentials=submitted)
+    await update_mcp_server(prisma, request, "test-user")
+    written = prisma.db.litellm_mcpservertable.update.call_args.kwargs["data"]
+    credentials = json.loads(written["credentials"])
+    kept = {key: credentials[key] for key in registration if key in credentials}
+    is_kept = keep_with_issuer if server_issuer else keep_without_issuer
+    assert kept == (registration if is_kept else {})
+    assert credentials["upstream_resource"] == "api://resource"

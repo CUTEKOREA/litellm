@@ -367,8 +367,19 @@ export const buildEditServerPayload = (values: EditServerFormValues, ui: EditSer
   };
   const credentialsEntry = resolveCredentialsEntry(credentialsEntryInput);
 
+  // The server list also returns an issuer the gateway discovered, and sending that back saves it as the admin's own.
+  // A new client records that issuer itself, since the gateway drops a client without one when the URL changes.
+  const isUnchanged = (key: "issuer" | "auth_type" | "url") => restValues[key] === mcpServer[key];
+  const hasSameIssuer = Boolean(mcpServer.issuer) && isUnchanged("issuer") && isUnchanged("auth_type");
+  const savesClient = Boolean(credentialsEntry.credentials?.client_id);
+  const savesOAuthClient = savesClient && mcpServer.auth_type === AUTH_TYPE.OAUTH2;
+  const recordsIssuer = hasSameIssuer && savesOAuthClient && isUnchanged("url");
+  const keepsIssuer = hasSameIssuer && (recordsIssuer || !savesClient);
+  const clientIssuer = { dcr_issuer: mcpServer.issuer, dcr_server_url: mcpServer.url };
+
   const payload: EditServerPayload = {
     ...restValues,
+    ...(keepsIssuer ? { issuer: undefined } : {}),
     ...stdio.fields,
     // Remove UI-only fields
     stdio_config: undefined,
@@ -429,6 +440,7 @@ export const buildEditServerPayload = (values: EditServerFormValues, ui: EditSer
       ? { token_validation: tokenValidation.value }
       : {}),
     ...credentialsEntry,
+    ...(recordsIssuer ? { credentials: { ...clientIssuer, ...credentialsEntry.credentials } } : {}),
   };
 
   return { kind: "ok", payload };

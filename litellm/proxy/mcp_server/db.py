@@ -237,6 +237,21 @@ def is_resubmitted_oauth_client(supplied: dict[str, object], existing: dict[str,
     )
 
 
+def _replaces_oauth_client(
+    supplied: Mapping[str, object], existing: Mapping[str, object], server_issuer: str | None
+) -> bool:
+    """A gateway registration records redirect URIs even on a server with a configured issuer.
+    Without that marker, a stored issuer identifies a manual client whose omitted fields stay.
+    """
+    return bool(
+        supplied.get("client_id")
+        and supplied.get("dcr_issuer")
+        and existing.get("client_id")
+        and (existing.get("redirect_uris") or not (server_issuer or existing.get("dcr_issuer")))
+        and _decrypted_credential_field(supplied, "client_id") != _decrypted_credential_field(existing, "client_id")
+    )
+
+
 def oauth_credentials_for_upstream_edit(
     credentials: Mapping[str, object],
     previous_issuer: str | None,
@@ -1630,7 +1645,15 @@ async def update_mcp_server(
                 new_creds: Final = _credentials_blob_to_mutable_dict(_credentials_blob(data_dict["credentials"]))
                 # New values override existing; existing keys not in update are preserved. A client
                 # rotation additionally drops the previous app's stale minted token keys.
-                merged: Final = _drop_stale_minted_on_client_rotation({**retained_credentials, **new_creds}, new_creds)
+                replaced_fields: Final = (
+                    _OAUTH_CLIENT_CREDENTIAL_FIELDS
+                    if _replaces_oauth_client(supplied, existing_credentials, old_issuer)
+                    else frozenset[str]()
+                )
+                kept_credentials: Final = {
+                    key: value for key, value in retained_credentials.items() if key not in replaced_fields
+                }
+                merged: Final = _drop_stale_minted_on_client_rotation({**kept_credentials, **new_creds}, new_creds)
                 # Migrate-on-write for legacy rows: token-exchange settings the
                 # old blob shape carried move to their dedicated columns (unless
                 # the caller set the column this update, or the row already has
@@ -2350,7 +2373,7 @@ async def list_user_oauth_credentials(
     return results
 
 
-def _decrypted_credential_field(creds: dict[str, object], field: str) -> object:
+def _decrypted_credential_field(creds: Mapping[str, object], field: str) -> object:
     """Return one credential field decrypted with the global salt key; non-string and legacy
     plaintext values come back unchanged (decrypt_value_helper returns the original on failure)."""
     value: Final = creds.get(field)
