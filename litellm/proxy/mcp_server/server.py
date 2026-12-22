@@ -2394,13 +2394,13 @@ if MCP_AVAILABLE:
         finally:
             _current_probe.reset(probe_token)
 
-    async def _answered_initialize(response: httpx.Response) -> bool:
+    async def _answered_initialize(response: httpx.Response, timeout: float) -> bool:
         """Tell an MCP answer from a login page or a JSON-RPC error that also came back as a 200."""
         if response.headers.get("content-type", "").startswith("text/event-stream"):
             return True  # not read: an upstream may hold the stream open after answering
         try:
-            return "result" in (loads_json_object(await response.aread()) or {})
-        except httpx.HTTPError as exc:
+            return "result" in (loads_json_object(await asyncio.wait_for(response.aread(), timeout)) or {})
+        except (httpx.HTTPError, asyncio.TimeoutError, RuntimeError) as exc:
             verbose_logger.debug("_answered_initialize: reading the reply from %s failed (%s)", response.url, exc)
             return False
 
@@ -2427,8 +2427,6 @@ if MCP_AVAILABLE:
         url: Final = server.url or ""
         client: Final = _probe_client(timeout)
         headers: Final = {"Accept": "application/json, text/event-stream", **caller_headers}
-        # An SSE stream path or an OpenAPI base URL is no initialize endpoint, so there only the status can tell
-        status_only: Final = server.transport == MCPTransport.sse or bool(server.spec_path)
         probe_token: Final = _current_probe.set(_Probe(url, caller_headers))
         try:
             resp: Final[httpx.Response] = await client.post(
@@ -2436,16 +2434,19 @@ if MCP_AVAILABLE:
             )
         except httpx.HTTPStatusError as exc:
             verbose_logger.debug("_upstream_accepts_caller_headers: %s answered %s", url, exc.response.status_code)
-            return status_only and exc.response.status_code in (404, 405)
+            # An SSE stream path or an OpenAPI base URL takes no POST, so there these mean the caller got past auth
+            takes_no_post: Final = server.transport == MCPTransport.sse or bool(server.spec_path)
+            return takes_no_post and exc.response.status_code in (404, 405)
         except (httpx.HTTPError, Timeout, ValueError, RuntimeError) as exc:
             verbose_logger.debug("_upstream_accepts_caller_headers: probe to %s failed (%s)", url, exc)
             return False
         else:
             try:
-                return status_only or await _answered_initialize(resp)
+                # An OpenAPI base URL speaks no MCP, so there any success has to count
+                return bool(server.spec_path) or await _answered_initialize(resp, timeout)
             finally:
                 session_id: Final[str | None] = resp.headers.get("mcp-session-id")
-                with contextlib.suppress(httpx.HTTPError, SSRFError):
+                with contextlib.suppress(httpx.HTTPError, SSRFError, RuntimeError):
                     await resp.aclose()
                     if session_id:
                         await client.delete(

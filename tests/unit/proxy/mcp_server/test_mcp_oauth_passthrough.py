@@ -1587,10 +1587,20 @@ async def test_true_passthrough_probe_keeps_the_challenge_unless_the_upstream_ac
     assert (response.status_code, response.headers.get("www-authenticate")) == (401, UPSTREAM_CHALLENGE), response.text
 
 
-class _ReplyHeldOpen(httpx.AsyncByteStream):
+class _ReplyBreaksOff(httpx.AsyncByteStream):
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+
     async def __aiter__(self) -> AsyncIterator[bytes]:
-        raise httpx.ReadTimeout("the upstream never ends this reply")
-        yield b""
+        yield b'{"jsonrpc": "2.0", '
+        raise self._error
+
+
+class _ReplyTrickles(httpx.AsyncByteStream):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        while True:
+            yield b" "
+            await asyncio.sleep(0.01)
 
 
 @pytest.mark.parametrize(
@@ -1601,7 +1611,14 @@ class _ReplyHeldOpen(httpx.AsyncByteStream):
         (httpx.Response(405), {"spec_path": "https://upstream.example.com/openapi.json"}),
         (httpx.Response(404), {"spec_path": "https://upstream.example.com/openapi.json"}),
         (httpx.Response(200, html="<p>API home</p>"), {"spec_path": "https://upstream.example.com/openapi.json"}),
-        (httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=_ReplyHeldOpen()), {}),
+        (
+            httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                stream=_ReplyBreaksOff(httpx.ReadTimeout("held open")),
+            ),
+            {},
+        ),
     ],
     ids=["sse-405", "sse-404", "openapi-405", "openapi-404", "openapi-200", "reply-held-open"],
 )
@@ -1645,15 +1662,47 @@ async def test_true_passthrough_probe_closes_the_upstream_session_it_opened(
     assert closed.calls.last.request.extensions["timeout"]["read"] == 1.0
 
 
+@pytest.mark.parametrize(
+    "reply",
+    [httpx.Response(200, html="<form>Sign in</form>"), httpx.Response(200, json={"jsonrpc": "2.0", "error": {}})],
+    ids=["login-page", "json-rpc-error"],
+)
+@pytest.mark.asyncio
+async def test_true_passthrough_probe_keeps_the_challenge_when_an_sse_server_refuses_the_key_with_a_200(
+    reply: httpx.Response, respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DISABLE_AIOHTTP_TRANSPORT", "True")
+    respx_mock.post(UPSTREAM_MCP_URL, headers={"x-api-key": "valid-upstream-key"}).mock(return_value=reply)
+    respx_mock.post(UPSTREAM_MCP_URL).mock(side_effect=_api_key_or_oauth_upstream)
+
+    response: Final = await _connect_to_true_passthrough_server(
+        {"X-API-KEY": "valid-upstream-key"}, monkeypatch, {"transport": MCPTransport.sse}
+    )
+
+    assert (response.status_code, response.headers.get("www-authenticate")) == (401, UPSTREAM_CHALLENGE), response.text
+
+
+@pytest.mark.asyncio
+async def test_true_passthrough_probe_stops_reading_a_reply_that_trickles_in() -> None:
+    from litellm.proxy.mcp_server import server as mcp_gateway
+
+    reply: Final = httpx.Response(200, stream=_ReplyTrickles(), request=httpx.Request("POST", UPSTREAM_MCP_URL))
+
+    assert await asyncio.wait_for(mcp_gateway._answered_initialize(reply, timeout=0.05), 5) is False
+
+
+@pytest.mark.parametrize(
+    "error", [httpx.ReadTimeout("stalled"), RuntimeError("connection lost")], ids=["timeout", "runtime-error"]
+)
 @pytest.mark.asyncio
 async def test_true_passthrough_probe_closes_its_session_when_the_reply_breaks_off(
-    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+    error: Exception, respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("DISABLE_AIOHTTP_TRANSPORT", "True")
     respx_mock.post(UPSTREAM_MCP_URL, headers={"x-api-key": "valid-upstream-key"}).respond(
         200,
         headers={"mcp-session-id": "probe-session", "content-type": "application/json"},
-        stream=_ReplyHeldOpen(),
+        stream=_ReplyBreaksOff(error),
     )
     respx_mock.post(UPSTREAM_MCP_URL).mock(side_effect=_api_key_or_oauth_upstream)
     closed: Final = respx_mock.delete(UPSTREAM_MCP_URL).respond(200)
