@@ -10,9 +10,9 @@ Covers:
 import asyncio
 import gzip
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from itertools import count
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import Final
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
@@ -1412,7 +1412,9 @@ def _api_key_or_oauth_upstream(request: httpx.Request) -> httpx.Response:
 
 
 async def _connect_to_true_passthrough_server(
-    headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    server_fields: Mapping[str, object] = MappingProxyType({}),
 ) -> httpx.Response:
     from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
@@ -1429,7 +1431,7 @@ async def _connect_to_true_passthrough_server(
         auth_type=MCPAuth.true_passthrough,
         extra_headers=["X-API-KEY", "X-Trace-Id"],
         instructions="configured, so initialize needs no upstream session",
-    )
+    ).model_copy(update=dict(server_fields))
     monkeypatch.setitem(global_mcp_server_manager.registry, upstream.server_id, upstream)
     monkeypatch.setattr(mcp_gateway, "_SESSION_MANAGERS_INITIALIZED", False)
     for name, stateless in (("session_manager_stateless", True), ("session_manager_stateful", False)):
@@ -1552,12 +1554,14 @@ async def test_true_passthrough_sends_only_the_keyless_probe_when_the_upstream_d
     "keyed_answer",
     [
         httpx.Response(400),
+        httpx.Response(404),
+        httpx.Response(405),
         httpx.Response(429),
         httpx.Response(503),
         httpx.ReadTimeout,
         httpx.ConnectError,
     ],
-    ids=["400", "429", "503", "timeout", "connection-error"],
+    ids=["400", "404", "405", "429", "503", "timeout", "connection-error"],
 )
 @pytest.mark.asyncio
 async def test_true_passthrough_probe_keeps_the_challenge_unless_the_upstream_accepts_the_key(
@@ -1587,19 +1591,30 @@ class _ReplyHeldOpen(httpx.AsyncByteStream):
 
 
 @pytest.mark.parametrize(
-    "keyed_answer",
-    [httpx.Response(404), httpx.Response(405), httpx.Response(200, stream=_ReplyHeldOpen())],
-    ids=["no-post-route", "sse-stream-path", "reply-held-open"],
+    ("keyed_answer", "server_fields"),
+    [
+        (httpx.Response(405), {"transport": MCPTransport.sse}),
+        (httpx.Response(404), {"transport": MCPTransport.sse}),
+        (httpx.Response(405), {"spec_path": "https://upstream.example.com/openapi.json"}),
+        (httpx.Response(404), {"spec_path": "https://upstream.example.com/openapi.json"}),
+        (httpx.Response(200, stream=_ReplyHeldOpen()), {}),
+    ],
+    ids=["sse-405", "sse-404", "openapi-405", "openapi-404", "reply-held-open"],
 )
 @pytest.mark.asyncio
 async def test_true_passthrough_connects_a_valid_key_whatever_the_upstream_does_after_accepting_it(
-    keyed_answer: httpx.Response, respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+    keyed_answer: httpx.Response,
+    server_fields: dict[str, object],
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("DISABLE_AIOHTTP_TRANSPORT", "True")
     respx_mock.post(UPSTREAM_MCP_URL, headers={"x-api-key": "valid-upstream-key"}).mock(return_value=keyed_answer)
     respx_mock.post(UPSTREAM_MCP_URL).mock(side_effect=_api_key_or_oauth_upstream)
 
-    response: Final = await _connect_to_true_passthrough_server({"X-API-KEY": "valid-upstream-key"}, monkeypatch)
+    response: Final = await _connect_to_true_passthrough_server(
+        {"X-API-KEY": "valid-upstream-key"}, monkeypatch, server_fields
+    )
 
     assert response.status_code == 200, response.text
 

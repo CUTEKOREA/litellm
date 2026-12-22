@@ -118,6 +118,7 @@ from litellm.types.mcp import (
     MCPGatewaySessionsResponse,
     MCPGatewaySessionsTerminateResponse,
     MCPSpecVersion,
+    MCPTransport,
 )
 from litellm.types.mcp_server.mcp_server_manager import MCPServer
 
@@ -2423,8 +2424,9 @@ if MCP_AVAILABLE:
                 url=url, headers=headers, json=dict(_PROBE_PAYLOAD), timeout=timeout, stream=True
             )
         except httpx.HTTPStatusError as exc:
-            # Past auth, but the URL takes no POST: an SSE stream path or an OpenAPI base URL
-            return exc.response.status_code in (404, 405)
+            # An SSE stream path or an OpenAPI base URL takes no POST, so there these mean the caller got past auth
+            takes_no_post: Final = server.transport == MCPTransport.sse or bool(server.spec_path)
+            return takes_no_post and exc.response.status_code in (404, 405)
         except (httpx.HTTPError, Timeout, ValueError, RuntimeError) as exc:
             verbose_logger.debug("_upstream_accepts_caller_headers: probe to %s failed (%s)", url, exc)
             return False
