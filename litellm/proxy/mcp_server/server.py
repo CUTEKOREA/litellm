@@ -2398,7 +2398,11 @@ if MCP_AVAILABLE:
         """Tell an MCP answer from a login page or a JSON-RPC error that also came back as a 200."""
         if response.headers.get("content-type", "").startswith("text/event-stream"):
             return True  # not read: an upstream may hold the stream open after answering
-        return "result" in (loads_json_object(await response.aread()) or {})
+        try:
+            return "result" in (loads_json_object(await response.aread()) or {})
+        except httpx.HTTPError as exc:
+            verbose_logger.debug("_answered_initialize: reading the reply from %s failed (%s)", response.url, exc)
+            return False
 
     async def _upstream_accepts_caller_headers(
         server: MCPServer,
@@ -2430,7 +2434,6 @@ if MCP_AVAILABLE:
             resp: Final[httpx.Response] = await client.post(
                 url=url, headers=headers, json=dict(_PROBE_PAYLOAD), timeout=timeout, stream=True
             )
-            accepted: Final = status_only or await _answered_initialize(resp)
         except httpx.HTTPStatusError as exc:
             verbose_logger.debug("_upstream_accepts_caller_headers: %s answered %s", url, exc.response.status_code)
             return status_only and exc.response.status_code in (404, 405)
@@ -2438,12 +2441,16 @@ if MCP_AVAILABLE:
             verbose_logger.debug("_upstream_accepts_caller_headers: probe to %s failed (%s)", url, exc)
             return False
         else:
-            session_id: Final[str | None] = resp.headers.get("mcp-session-id")
-            with contextlib.suppress(httpx.HTTPError, SSRFError):
-                await resp.aclose()
-                if session_id:
-                    await client.delete(str(resp.url), headers={**headers, "Mcp-Session-Id": session_id}, timeout=1.0)
-            return accepted
+            try:
+                return status_only or await _answered_initialize(resp)
+            finally:
+                session_id: Final[str | None] = resp.headers.get("mcp-session-id")
+                with contextlib.suppress(httpx.HTTPError, SSRFError):
+                    await resp.aclose()
+                    if session_id:
+                        await client.delete(
+                            str(resp.url), headers={**headers, "Mcp-Session-Id": session_id}, timeout=1.0
+                        )
         finally:
             _current_probe.reset(probe_token)
 

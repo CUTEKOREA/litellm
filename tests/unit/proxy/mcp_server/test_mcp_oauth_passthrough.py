@@ -1646,6 +1646,25 @@ async def test_true_passthrough_probe_closes_the_upstream_session_it_opened(
 
 
 @pytest.mark.asyncio
+async def test_true_passthrough_probe_closes_its_session_when_the_reply_breaks_off(
+    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DISABLE_AIOHTTP_TRANSPORT", "True")
+    respx_mock.post(UPSTREAM_MCP_URL, headers={"x-api-key": "valid-upstream-key"}).respond(
+        200,
+        headers={"mcp-session-id": "probe-session", "content-type": "application/json"},
+        stream=_ReplyHeldOpen(),
+    )
+    respx_mock.post(UPSTREAM_MCP_URL).mock(side_effect=_api_key_or_oauth_upstream)
+    closed: Final = respx_mock.delete(UPSTREAM_MCP_URL).respond(200)
+
+    response: Final = await _connect_to_true_passthrough_server({"X-API-KEY": "valid-upstream-key"}, monkeypatch)
+
+    assert (response.status_code, response.headers.get("www-authenticate")) == (401, UPSTREAM_CHALLENGE), response.text
+    assert [sent.request.headers["mcp-session-id"] for sent in closed.calls] == ["probe-session"]
+
+
+@pytest.mark.asyncio
 async def test_true_passthrough_connects_when_the_upstream_never_answers_the_session_close(
     respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
