@@ -4642,6 +4642,7 @@ dependencies = [
  "indexmap 2.14.2",
  "jiff",
  "litellm-auth",
+ "litellm-auth-gcp",
  "litellm-core-utils",
  "litellm-cost",
  "litellm-env",
