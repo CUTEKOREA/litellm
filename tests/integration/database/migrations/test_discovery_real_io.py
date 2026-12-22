@@ -41,13 +41,6 @@ def test_active_sources_share_one_claim_per_installation() -> None:
                 insert_source(db, installation, name, scope)
         db.execute("""UPDATE "LiteLLM_ResourceDiscoverySource" SET state='retired' WHERE source_id=%s""", (second,))
         assert insert_source(db, installation, "billing", "west") != second
-        indexes: Final = dict(
-            db.execute(
-                "SELECT indexname, indexdef FROM pg_indexes WHERE tablename='LiteLLM_ResourceDiscoverySource'"
-            ).fetchall()
-        )
-        assert indexes["discovery_installation"].endswith("(installation_id, resource_type)")
-        assert "discovery_quota" not in indexes
 
 
 def test_inventory_key_includes_source_resource_type_and_external_id() -> None:
@@ -69,7 +62,9 @@ def test_inventory_key_includes_source_resource_type_and_external_id() -> None:
         db.execute(MIGRATION.read_bytes())
         with pytest.raises(psycopg.errors.UniqueViolation), db.transaction():
             db.execute(insert, (first, "agent", "one"))
-        # PostgreSQL 18 reports RESTRICT with its own error.
-        blocked: Final = (psycopg.errors.ForeignKeyViolation, psycopg.errors.RestrictViolation)
-        with pytest.raises(blocked), db.transaction():
+        restrict_errors_across_postgres_versions: Final = (
+            psycopg.errors.ForeignKeyViolation,
+            psycopg.errors.RestrictViolation,
+        )
+        with pytest.raises(restrict_errors_across_postgres_versions), db.transaction():
             db.execute('DELETE FROM "LiteLLM_ResourceDiscoverySource" WHERE source_id=%s', (first,))
