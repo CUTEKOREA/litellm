@@ -87,7 +87,7 @@ _SHOWN_INFO: Final = frozenset(
 
 _HOST: Final = re.compile(r"[\w.-]+|[0-9a-f:.]+")
 
-SERVER_ERROR: Final = "The server returned an error. A proxy admin can see the details."
+SERVER_ERROR: Final = "Something went wrong with this server. A proxy admin can see the details."
 TIMED_OUT: Final = "The server did not answer in time."
 UNREACHABLE: Final = "The server could not be reached."
 CANCELLED: Final = "The check was cancelled."
@@ -112,10 +112,12 @@ _TIMEOUT: Final = re.compile(
 )
 _NO_CONNECTION: Final = re.compile(
     r"Failed to connect to MCP server: the server is unreachable"
-    r"|(?:Reachability check failed|OpenAPI specification could not be loaded) \(ConnectError\)"
+    r"|(?:Reachability check failed|OpenAPI specification could not be loaded)"
+    r" \((?:ConnectError|OutboundDNSResolutionError)\)"
     r"|All connection attempts failed$"
     r"|\[Errno -?[0-9]+\] (?:Connection refused|Connect call failed|No route to host|Network is unreachable"
-    r"|Name or service not known|Temporary failure in name resolution|nodename nor servname)"
+    r"|Name or service not known|No address associated with hostname"
+    r"|Temporary failure in name resolution|nodename nor servname)"
 )
 _CANCEL: Final = re.compile(r"(?:Health|Reachability|OpenAPI specification) check was cancelled$")
 

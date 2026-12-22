@@ -143,7 +143,7 @@ _STATUS_LINE: Final = "The server answered with HTTP status {}."
 _TIMED_OUT: Final = "The server did not answer in time."
 _UNREACHABLE: Final = "The server could not be reached."
 _CANCELLED: Final = "The check was cancelled."
-_ERROR: Final = "The server returned an error. A proxy admin can see the details."
+_ERROR: Final = "Something went wrong with this server. A proxy admin can see the details."
 _MORE: Final = " for url 'https://mcp.example.com/mcp'\nFor more information check: https://developer.mozilla.org/"
 
 
@@ -171,6 +171,8 @@ _MORE: Final = " for url 'https://mcp.example.com/mcp'\nFor more information che
         ("All connection attempts failed", _UNREACHABLE),
         ("[Errno 111] Connection refused", _UNREACHABLE),
         ("[Errno -2] Name or service not known", _UNREACHABLE),
+        ("[Errno -5] No address associated with hostname", _UNREACHABLE),
+        ("OpenAPI specification could not be loaded (OutboundDNSResolutionError)", _UNREACHABLE),
         ("[Errno -3] Temporary failure in name resolution", _UNREACHABLE),
         ("Failed to connect to MCP server: the server is unreachable. Check the URL.", _UNREACHABLE),
         ("Reachability check failed (ConnectError)", _UNREACHABLE),
